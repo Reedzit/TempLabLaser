@@ -12,7 +12,7 @@ class MicroscopeGUI:
 
     def __init__(self, manager):
 
-        def on_closing():
+        def finish_closing():
             if self.AutomationThread is not None:
                 self.AutomationThread.stop()
             if self.GraphingThread is not None:
@@ -20,8 +20,16 @@ class MicroscopeGUI:
             window.destroy()
             os._exit(0)
 
+        def on_closing():
+            if self._closing:
+                return
+            self._closing = True
+            self.hexapodTabObject.close_covariance_mapping(finish_closing)
+
         self.AutomationThread = None
         self.GraphingThread = None
+        self._closing = False
+        self.covariance_mapping_active = False
         self.manager = manager
 
         # GUI global variables remain the same

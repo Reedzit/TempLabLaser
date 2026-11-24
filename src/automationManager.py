@@ -32,11 +32,18 @@ class AutomationManager:
         self.parent = parent
         self.main_gui = main_gui
         self.AutomationThread = None
+        self.automationThread = None
         self.laserGUI = self.main_gui.laserTabObject
         self.hexapodGUI = self.main_gui.hexapodTabObject
 
     def beginAutomation(self):
-        self.automationThread = threading.Thread(target=self.runAutomationCycle, args=(False,)).start()
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
+        if any(thread is not None and thread.is_alive() for thread in
+               (getattr(self, 'automationThread', None), getattr(self, 'AutomationThread', None))):
+            return
+        self.automationThread = threading.Thread(target=self.runAutomationCycle, args=(False,))
+        self.automationThread.start()
         print("Automation started in the background. You can continue using the GUI.")
 
     def endAutomation(self):
@@ -45,6 +52,11 @@ class AutomationManager:
             self.AutomationThread.join(timeout=1)
 
     def runFocussingCycle(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
+        if any(thread is not None and thread.is_alive() for thread in
+               (getattr(self, 'automationThread', None), getattr(self, 'AutomationThread', None))):
+            return
         print("Running focussing cycle... Autostopping is NOT supported yet. Please stop the cycle manually.", end='\r')
 
         if not self.hexapod:
@@ -52,13 +64,6 @@ class AutomationManager:
             self.hexapod = self.main_gui.hexapodTabObject.hexapod
             if not self.hexapod:
                 raise RuntimeError("Hexapod is not connected. Please check the connection.")
-
-        if self.AutomationThread and self.AutomationThread.is_alive():
-            print("Automation Thread is in use. Clearing automation thread and starting new one...")
-            self.AutomationThread.join(timeout=1)
-
-            # The conical spiral search will be running on a seperate thread so that it can be shut off
-            # from the GUI whenever it's reach the focussing point.
 
         def conical_spiral_search(num_steps):
             """
@@ -169,7 +174,8 @@ class AutomationManager:
                     align_hexapod_normal(n0, vector)
                     n0 = vector
 
-        self.automationThread = threading.Thread(target=conical_spiral_search, args=(12,)).start()
+        self.automationThread = threading.Thread(target=conical_spiral_search, args=(12,))
+        self.automationThread.start()
 
     def endFocussing(self):
         if self.AutomationThread.is_alive():

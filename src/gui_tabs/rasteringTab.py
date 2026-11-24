@@ -41,6 +41,7 @@ class RasteringTab:
         self.y_positions = None
         self.scan_running = False
         self.scan_thread = None
+        self.return_thread = None
 
         # Fiducial detection results
         self.fiducial_centers = []  # List of (x, y) centers for the 3 squares
@@ -206,6 +207,8 @@ class RasteringTab:
 
     def return_to_origin(self):
         """Move hexapod back to origin (0, 0, 0)."""
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         hexapod = self.get_hexapod()
         if hexapod is None:
             self.progressText.set("Error: Hexapod not connected")
@@ -236,7 +239,8 @@ class RasteringTab:
             except Exception as e:
                 self.parent.after(0, lambda: self.progressText.set(f"Error: {e}"))
 
-        threading.Thread(target=do_return).start()
+        self.return_thread = threading.Thread(target=do_return)
+        self.return_thread.start()
 
     def validate_parameters(self):
         """Validate scan parameters and return them if valid."""
@@ -293,6 +297,8 @@ class RasteringTab:
 
     def start_raster_scan(self):
         """Start the raster scan in a background thread."""
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         params = self.validate_parameters()
         if params is None:
             return

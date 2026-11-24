@@ -190,6 +190,8 @@ class AutomationTab:
         readme_generator.generate_readme(file_location)
 
     def begin_automation(self, begin = False):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         print("Producing Correct File Organization...")
         def create_directory_structure(base_path, sample_name):
             if sample_name != "NONE":

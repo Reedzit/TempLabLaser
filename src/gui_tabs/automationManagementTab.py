@@ -36,6 +36,8 @@ class AutomationManagerTab:
         control_frame.grid_columnconfigure(0, weight=1)
 
     def start_automation(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         self.manager.beginAutomation()
 
     def update_hexapod_command_controls(self, ready):
@@ -44,4 +46,6 @@ class AutomationManagerTab:
         self.startFocussingButton.configure(state=state)
 
     def runFocussingCycle(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         self.manager.runFocussingCycle()
