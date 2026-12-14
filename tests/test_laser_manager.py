@@ -123,14 +123,29 @@ class LaserManagerTests(unittest.TestCase):
         self.red.emission = "ON"
         self.green.power = 9.5
 
-        def save_image(path):
-            self.assertEqual("step.png", path)
-            for laser in (self.red, self.green):
-                self.assertEqual(("ON", "CWP", 1.0), (laser.emission, laser.mode, laser.power))
+        events = []
 
-        self.manager.capture_rotation_image(save_image, "step.png")
-        self.assertEqual(("ON", "ANALOG", 5.0), (self.red.emission, self.red.mode, self.red.power))
-        self.assertEqual(("OFF", "CWP", 9.5), (self.green.emission, self.green.mode, self.green.power))
+        def states():
+            return tuple((laser.emission, laser.mode, laser.power) for laser in (self.red, self.green))
+
+        def record_wait(seconds):
+            events.append(("wait", seconds, states()))
+
+        def save_image(path):
+            events.append(("save", path, states()))
+
+        original = states()
+        capture = (("ON", "CWP", 1.0), ("ON", "CWP", 1.0))
+        with patch("src.laserManager.sleep", side_effect=record_wait):
+            self.manager.capture_rotation_image(save_image, "step.png")
+
+        self.assertEqual([
+            ("wait", 1.0, capture),
+            ("save", "step.png", capture),
+            ("wait", 0.5, capture),
+            ("wait", 0.5, original),
+        ], events)
+        self.assertEqual(original, states())
 
     def test_rotation_image_write_failure_stops_both_lasers(self):
         self.manager.connect("red")

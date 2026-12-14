@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from time import sleep
 import threading
 
 from src.coherentObisLaser import CoherentObisLaser, ObisError
@@ -6,6 +7,9 @@ from src.coherentObisLaser import CoherentObisLaser, ObisError
 
 class LaserManager:
     """Owns the two OBIS lasers and enforces safe manual-control transitions."""
+
+    PRE_CAPTURE_SETTLE_SECONDS = 1.0
+    SCREENSHOT_SETTLE_SECONDS = 0.5
 
     CONFIG = {
         "red": {
@@ -148,7 +152,9 @@ class LaserManager:
                     laser.set_power_mw(1.0)
                 for laser in self.lasers.values():
                     laser.set_emission(True)
+                sleep(self.PRE_CAPTURE_SETTLE_SECONDS)
                 save_image(path)
+                sleep(self.SCREENSHOT_SETTLE_SECONDS)
 
                 for laser in self.lasers.values():
                     laser.set_emission(False)
@@ -161,6 +167,7 @@ class LaserManager:
                     if previous[name].emission == "ON":
                         self._validate_emission_ready(name, laser.snapshot())
                         laser.set_emission(True)
+                sleep(self.SCREENSHOT_SETTLE_SECONDS)
             except Exception as exc:
                 errors = []
                 for name, laser in self.lasers.items():
