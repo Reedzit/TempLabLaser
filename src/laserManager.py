@@ -32,7 +32,7 @@ class LaserManager:
             for name, config in self.CONFIG.items()
         }
         self._manual_prior_modes = {}
-        self._manual_workflow_owner = None
+        self._manual_lasers = set()
         self._workflow_lock = workflow_lock or threading.Lock()
         self._lock = threading.RLock()
 
@@ -67,16 +67,14 @@ class LaserManager:
             laser = self._laser(name)
             if not laser.connected:
                 raise ObisError(f"{name.title()} laser is not connected")
-            if not self._workflow_lock.acquire(blocking=False):
-                raise ObisError("Instruments are in use by another workflow")
-            self._manual_workflow_owner = name
+            self._acquire_manual_workflow(name)
 
             try:
                 snapshot = laser.snapshot()
                 self._validate_emission_ready(name, snapshot)
 
                 prior_mode = laser.get_modulation_source()
-                self._manual_prior_modes[name] = prior_mode
+                self._manual_prior_modes.setdefault(name, prior_mode)
                 laser.set_emission(False)
                 if prior_mode != "CWP":
                     laser.set_modulation_source("CWP")
@@ -102,12 +100,7 @@ class LaserManager:
             laser = self._laser(name)
             if not laser.connected:
                 raise ObisError("Red laser is not connected")
-            if self._manual_workflow_owner not in {None, name}:
-                raise ObisError("Instruments are in use by another manual laser control")
-            if self._manual_workflow_owner is None:
-                if not self._workflow_lock.acquire(blocking=False):
-                    raise ObisError("Instruments are in use by another workflow")
-                self._manual_workflow_owner = name
+            self._acquire_manual_workflow(name)
 
             try:
                 self._validate_emission_ready(name, laser.snapshot())
@@ -246,7 +239,13 @@ class LaserManager:
     def _interlock_is_closed(interlock):
         return str(interlock).strip().upper() in {"ON", "1", "CLOSED"}
 
+    def _acquire_manual_workflow(self, name):
+        if not self._manual_lasers and not self._workflow_lock.acquire(blocking=False):
+            raise ObisError("Instruments are in use by another workflow")
+        self._manual_lasers.add(name)
+
     def _release_manual_workflow(self, name):
-        if self._manual_workflow_owner == name:
-            self._manual_workflow_owner = None
-            self._workflow_lock.release()
+        if name in self._manual_lasers:
+            self._manual_lasers.remove(name)
+            if not self._manual_lasers:
+                self._workflow_lock.release()

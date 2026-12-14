@@ -422,16 +422,21 @@ class InstrumentInitialize:
         finally:
             print("Automation Ended!")
             self.automation_running = False
-            if not data.empty and filepath:
-                if degree is None:
-                    name = f"measurement_{datetime.datetime.now().strftime('%m-%d_%H-%M')}_{spot_distance}um.csv"
-                else:
-                    name = f"{round(degree, 1)}_degrees.csv"
-                full_path = os.path.join(filepath, name)
-                os.makedirs(os.path.dirname(full_path), exist_ok=True)
-                data.to_csv(full_path, index=False)
-                print(f"Data saved to {full_path}")
-            self.workflow_lock.release()
+            try:
+                if not data.empty and filepath:
+                    if degree is None:
+                        name = f"measurement_{datetime.datetime.now().strftime('%m-%d_%H-%M')}_{spot_distance}um.csv"
+                    else:
+                        name = f"{round(degree, 1)}_degrees.csv"
+                    full_path = os.path.join(filepath, name)
+                    os.makedirs(os.path.dirname(full_path), exist_ok=True)
+                    data.to_csv(full_path, index=False)
+                    print(f"Data saved to {full_path}")
+            except Exception as exc:
+                self.automation_status = f"error saving measurement: {exc}"
+                raise
+            finally:
+                self.workflow_lock.release()
         return data
 
     def close(self):

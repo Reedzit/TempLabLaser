@@ -6,10 +6,9 @@ from tkinter import messagebox, ttk
 class LaserControlPanel:
     """Manual controls for the red and green OBIS lasers."""
 
-    def __init__(self, parent, laser_manager, workflow_locked=None):
+    def __init__(self, parent, laser_manager):
         self.parent = parent
         self.laser_manager = laser_manager
-        self.workflow_locked = workflow_locked or (lambda: False)
         self.closed = False
         self.panels = {}
         for column, name in enumerate(("red", "green")):
@@ -55,13 +54,6 @@ class LaserControlPanel:
         self.panels[name] = state
 
     def _confirm_enable(self, name):
-        if self.workflow_locked():
-            messagebox.showerror(
-                "Instruments In Use",
-                "Manual laser control is unavailable while a measurement workflow is running.",
-                parent=self.parent,
-            )
-            return
         try:
             power_mw = float(self.panels[name]["power"].get())
         except ValueError:

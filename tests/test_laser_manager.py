@@ -77,6 +77,27 @@ class LaserManagerTests(unittest.TestCase):
         self.red = FakeLaser.instances[660]
         self.green = FakeLaser.instances[532]
 
+    def test_manual_cw_can_update_power_and_share_instruments_with_other_laser(self):
+        self.manager.connect("red")
+        self.manager.connect("green")
+        self.manager.manual_enable("red", 2)
+        self.manager.manual_enable("green", 3)
+        self.manager.manual_enable("red", 4)
+        self.assertEqual(4, self.red.power)
+        self.assertEqual("ANALOG", self.manager.manual_disable("red").modulation_source)
+        self.assertEqual("ON", self.green.emission)
+        self.manager.enable_analog_power("red")
+        self.assertTrue(self.manager._workflow_lock.locked())
+        self.manager.manual_disable("green")
+        self.assertFalse(self.manager._workflow_lock.locked())
+
+    def test_measurement_lock_still_blocks_green_cw(self):
+        self.manager.connect("green")
+        with self.manager._workflow_lock:
+            with self.assertRaisesRegex(ObisError, "another workflow"):
+                self.manager.manual_enable("green", 1)
+        self.assertEqual([], self.green.calls)
+
     def test_uses_configured_ports(self):
         self.assertEqual("COM5", self.red.port)
         self.assertEqual("COM4", self.green.port)

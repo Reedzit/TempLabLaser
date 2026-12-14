@@ -58,7 +58,6 @@ class AutomationTab:
         self.laser_controls = LaserControlPanel(
             laser_frame,
             self.main_gui.laser_manager,
-            workflow_locked=self.instruments.workflow_lock.locked,
         )
 
         control_frame = ttk.LabelFrame(inner_frame, text="Measurement Control")
