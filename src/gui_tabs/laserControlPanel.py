@@ -31,21 +31,23 @@ class LaserControlPanel:
             "buttons": [],
         }
         ttk.Label(frame, textvariable=state["summary"], wraplength=420).grid(
-            row=0, column=0, columnspan=5, padx=6, pady=(5, 2), sticky="w"
+            row=0, column=0, columnspan=6, padx=6, pady=(5, 2), sticky="w"
         )
         ttk.Label(frame, textvariable=state["details"], wraplength=420).grid(
-            row=1, column=0, columnspan=5, padx=6, pady=2, sticky="w"
+            row=1, column=0, columnspan=6, padx=6, pady=2, sticky="w"
         )
         ttk.Label(frame, text="Manual power (mW):").grid(row=2, column=0, padx=6, pady=5)
         ttk.Entry(frame, width=9, textvariable=state["power"]).grid(row=2, column=1, padx=4, pady=5)
 
-        actions = (
+        actions = [
             ("Connect", lambda: self._run(name, "Connecting", self.laser_manager.connect, name)),
             ("Refresh", lambda: self._run(name, "Refreshing", self.laser_manager.snapshot, name)),
             ("Enable CW", lambda: self._confirm_enable(name)),
             ("Disable", lambda: self._run(name, "Disabling", self.laser_manager.manual_disable, name)),
             ("Disconnect", lambda: self._run(name, "Disconnecting", self.laser_manager.disconnect, name)),
-        )
+        ]
+        if name == "red":
+            actions.insert(3, ("Analog Power", self._confirm_analog_power))
         for button_column, (label, command) in enumerate(actions):
             button = ttk.Button(frame, text=label, command=command)
             button.grid(row=3, column=button_column, padx=4, pady=(3, 7))
@@ -74,6 +76,23 @@ class LaserControlPanel:
         ):
             return
         self._run(name, "Enabling emission", self.laser_manager.manual_enable, name, power_mw)
+
+    def _confirm_analog_power(self):
+        if not messagebox.askyesno(
+            "Enable Analog Laser Power",
+            "Switch the red laser to external analog control and enable emission?\n\n"
+            "The signal generator channel 1 voltage will immediately control laser output. "
+            "Confirm its settings, secure the beam path, and use appropriate eye protection.",
+            icon="warning",
+            parent=self.parent,
+        ):
+            return
+        self._run(
+            "red",
+            "Handing control to signal generator",
+            self.laser_manager.enable_analog_power,
+            "red",
+        )
 
     def _run(self, name, activity, operation, *args):
         self._set_busy(name, True)

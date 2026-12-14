@@ -69,7 +69,9 @@ The Laser Automation tab can connect manually to the two USB lasers:
 
 Close Coherent Connection before connecting because it holds the serial ports open. Connecting only reads and validates device state; it does not change emission, power, or modulation mode.
 
-Manual emission temporarily uses internal constant-power mode. For the red laser, the GUI requires the normal external analog mode before manual control and restores that mode after emission is disabled. Laser controls are blocked while a measurement workflow owns the instruments.
+Both lasers can connect in any supported modulation mode. **Enable CW** temporarily selects internal constant-power mode. **Disable** turns emission off and restores the mode that was active before manual CW control. Laser controls are blocked while a measurement workflow owns the instruments.
+
+On the red panel, **Analog Power** hands power control to signal generator channel 1. Check the generator settings before confirming. The GUI switches emission off, selects external analog mode, then enables emission. The existing generator voltage can produce laser output immediately. Once the laser confirms the handoff, measurement workflows can use the generator. **Disable** turns emission off.
 
 Before first hardware use, block the beam paths and verify identity, wavelength, power limits, interlock state, emission state, and modulation mode using Refresh. Physical interlocks and laboratory laser-safety procedures remain authoritative; GUI shutdown is only a best-effort software safeguard.
 

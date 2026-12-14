@@ -12,14 +12,12 @@ class LaserManager:
             "model": "OBIS 660-75FP",
             "wavelength_nm": 660,
             "maximum_power_mw": 75,
-            "normal_mode": "ANALOG",
         },
         "green": {
             "port": "COM4",
             "model": "OBIS LS 532-120",
             "wavelength_nm": 532,
             "maximum_power_mw": 120,
-            "normal_mode": None,
         },
     }
 
@@ -75,26 +73,9 @@ class LaserManager:
 
             try:
                 snapshot = laser.snapshot()
-                if not self._fault_is_clear(snapshot.fault):
-                    raise ObisError(f"{name.title()} laser reports fault {snapshot.fault}")
-                if not self._fault_is_clear(snapshot.controller_fault, controller=True):
-                    raise ObisError(
-                        f"{name.title()} laser controller reports fault "
-                        f"{snapshot.controller_fault}"
-                    )
-                if not self._interlock_is_closed(snapshot.interlock):
-                    raise ObisError(
-                        f"{name.title()} laser interlock is not confirmed closed: {snapshot.interlock}"
-                    )
+                self._validate_emission_ready(name, snapshot)
 
                 prior_mode = laser.get_modulation_source()
-                expected_mode = self.CONFIG[name]["normal_mode"]
-                if expected_mode and prior_mode != expected_mode:
-                    raise ObisError(
-                        f"{name.title()} laser must be in {expected_mode} mode before manual control; "
-                        f"reported {prior_mode}"
-                    )
-
                 self._manual_prior_modes[name] = prior_mode
                 laser.set_emission(False)
                 if prior_mode != "CWP":
@@ -112,6 +93,45 @@ class LaserManager:
                 self._release_manual_workflow(name)
                 raise
 
+    def enable_analog_power(self, name):
+        """Hand red-laser power control to the external analog input."""
+        if name != "red":
+            raise ObisError("Analog power control is only configured for the red laser")
+
+        with self._lock:
+            laser = self._laser(name)
+            if not laser.connected:
+                raise ObisError("Red laser is not connected")
+            if self._manual_workflow_owner not in {None, name}:
+                raise ObisError("Instruments are in use by another manual laser control")
+            if self._manual_workflow_owner is None:
+                if not self._workflow_lock.acquire(blocking=False):
+                    raise ObisError("Instruments are in use by another workflow")
+                self._manual_workflow_owner = name
+
+            try:
+                self._validate_emission_ready(name, laser.snapshot())
+                laser.set_emission(False)
+                laser.set_modulation_source("ANALOG")
+                laser.set_emission(True)
+                snapshot = laser.snapshot()
+                self._validate_emission_ready(name, snapshot)
+                if snapshot.emission != "ON" or snapshot.modulation_source != "ANALOG":
+                    raise ObisError("Red laser did not confirm emission in ANALOG mode")
+                self._manual_prior_modes.pop(name, None)
+            except Exception as original_error:
+                try:
+                    self._stop_and_restore(name)
+                except Exception as cleanup_error:
+                    raise ObisError(
+                        f"{original_error}; cleanup also failed: {cleanup_error}"
+                    ) from original_error
+                self._release_manual_workflow(name)
+                raise
+
+            self._release_manual_workflow(name)
+            return snapshot
+
     def manual_disable(self, name):
         with self._lock:
             self._stop_and_restore(name)
@@ -120,21 +140,11 @@ class LaserManager:
 
     def _stop_and_restore(self, name):
         laser = self._laser(name)
-        errors = []
-        try:
-            laser.set_emission(False)
-        except Exception as exc:
-            errors.append(f"disable failed: {exc}")
-
-        prior_mode = self._manual_prior_modes.pop(name, None)
+        laser.set_emission(False)
+        prior_mode = self._manual_prior_modes.get(name)
         if prior_mode is not None:
-            try:
-                laser.set_modulation_source(prior_mode)
-            except Exception as exc:
-                errors.append(f"restore {prior_mode} failed: {exc}")
-
-        if errors:
-            raise ObisError("; ".join(errors))
+            laser.set_modulation_source(prior_mode)
+            del self._manual_prior_modes[name]
 
     def close(self):
         errors = []
@@ -153,6 +163,18 @@ class LaserManager:
             return self.lasers[name]
         except KeyError as exc:
             raise ValueError(f"Unknown laser: {name}") from exc
+
+    def _validate_emission_ready(self, name, snapshot):
+        if not self._fault_is_clear(snapshot.fault):
+            raise ObisError(f"{name.title()} laser reports fault {snapshot.fault}")
+        if not self._fault_is_clear(snapshot.controller_fault, controller=True):
+            raise ObisError(
+                f"{name.title()} laser controller reports fault {snapshot.controller_fault}"
+            )
+        if not self._interlock_is_closed(snapshot.interlock):
+            raise ObisError(
+                f"{name.title()} laser interlock is not confirmed closed: {snapshot.interlock}"
+            )
 
     @staticmethod
     def _fault_is_clear(fault, controller=False):

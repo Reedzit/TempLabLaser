@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import patch
 
-from src.coherentObisLaser import ObisError, ObisSnapshot
+from src.coherentObisLaser import CoherentObisLaser, ObisError, ObisSnapshot
 from src.laserManager import LaserManager
 
 
@@ -93,14 +94,81 @@ class LaserManagerTests(unittest.TestCase):
             self.red.calls[:4],
         )
 
-    def test_red_refuses_manual_control_from_unexpected_mode(self):
+    def test_red_analog_power_hands_control_back_and_releases_workflow(self):
         self.manager.connect("red")
-        self.red.mode = "DIGITAL"
+        self.manager.manual_enable("red", 12.5)
 
-        with self.assertRaisesRegex(ObisError, "must be in ANALOG"):
-            self.manager.manual_enable("red", 10)
+        snapshot = self.manager.enable_analog_power("red")
 
-        self.assertEqual([("emission", False)], self.red.calls)
+        self.assertEqual("ON", snapshot.emission)
+        self.assertEqual("ANALOG", snapshot.modulation_source)
+        self.assertEqual(
+            [("emission", False), ("mode", "ANALOG"), ("emission", True)],
+            self.red.calls[-3:],
+        )
+        self.assertFalse(self.manager._workflow_lock.locked())
+
+    def test_analog_power_can_be_enabled_without_manual_cw_session(self):
+        self.manager.connect("red")
+
+        snapshot = self.manager.enable_analog_power("red")
+
+        self.assertEqual("ON", snapshot.emission)
+        self.assertEqual("ANALOG", snapshot.modulation_source)
+        self.assertFalse(self.manager._workflow_lock.locked())
+
+    def test_failed_analog_handoff_waits_for_verified_stop_before_restoring_mode(self):
+        self.manager.connect("red")
+        self.manager.manual_enable("red", 10)
+        self.red.calls.clear()
+        self.red.fail_disable = True
+
+        with self.assertRaisesRegex(ObisError, "cleanup also failed"):
+            self.manager.enable_analog_power("red")
+
+        self.assertEqual([("emission", False)] * 2, self.red.calls)
+        self.assertTrue(self.manager._workflow_lock.locked())
+        self.red.fail_disable = False
+        stopped = self.manager.manual_disable("red")
+        self.assertEqual(("OFF", "ANALOG"), (stopped.emission, stopped.modulation_source))
+        self.assertFalse(self.manager._workflow_lock.locked())
+
+    def test_unconfirmed_analog_handoff_disables_emission(self):
+        ready = self.manager.connect("red")
+        with patch.object(self.red, "snapshot", side_effect=[ready, ready]):
+            with self.assertRaisesRegex(ObisError, "did not confirm"):
+                self.manager.enable_analog_power("red")
+
+        self.assertEqual(("emission", False), self.red.calls[-1])
+        self.assertFalse(self.manager._workflow_lock.locked())
+
+    def test_analog_power_is_red_only(self):
+        self.manager.connect("green")
+
+        with self.assertRaisesRegex(ObisError, "only configured for the red laser"):
+            self.manager.enable_analog_power("green")
+
+    def test_analog_power_is_blocked_by_another_workflow(self):
+        self.manager.connect("red")
+        self.manager._workflow_lock.acquire()
+
+        try:
+            with self.assertRaisesRegex(ObisError, "another workflow"):
+                self.manager.enable_analog_power("red")
+        finally:
+            self.manager._workflow_lock.release()
+
+    def test_manual_cw_restores_each_supported_starting_mode(self):
+        for name, laser in self.manager.lasers.items():
+            for mode in sorted(CoherentObisLaser.VALID_MODES):
+                with self.subTest(name=name, mode=mode):
+                    laser.mode = mode
+                    self.manager.connect(name)
+                    enabled = self.manager.manual_enable(name, 10)
+                    self.assertEqual(("CWP", "ON"), (enabled.modulation_source, enabled.emission))
+                    disabled = self.manager.manual_disable(name)
+                    self.assertEqual((mode, "OFF"), (disabled.modulation_source, disabled.emission))
+                    self.manager.disconnect(name)
 
     def test_failed_manual_enable_restores_mode_and_leaves_emission_off(self):
         self.manager.connect("red")
