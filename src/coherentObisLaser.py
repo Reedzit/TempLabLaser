@@ -32,7 +32,9 @@ class ObisSnapshot:
     modulation_source: str = "UNKNOWN"
     interlock: str = "UNKNOWN"
     fault: str = "UNKNOWN"
+    controller_fault: str = "UNKNOWN"
     status: str = "UNKNOWN"
+    controller_status: str = "UNKNOWN"
     baseplate_temperature: str = "Unavailable"
     error: str | None = None
 
@@ -53,6 +55,7 @@ class CoherentObisLaser:
         expected_model,
         expected_wavelength_nm,
         expected_maximum_power_mw=None,
+        device_index=1,
         serial_factory=None,
         timeout=0.75,
     ):
@@ -62,6 +65,7 @@ class CoherentObisLaser:
         self.expected_maximum_power_mw = (
             None if expected_maximum_power_mw is None else float(expected_maximum_power_mw)
         )
+        self.device_index = int(device_index)
         self._serial_factory = serial_factory or self._default_serial_factory
         self._timeout = timeout
         self._serial = None
@@ -110,15 +114,15 @@ class CoherentObisLaser:
                 # Handshaking makes every transaction terminate with OK or ERR-<code>.
                 self._write_line("SYST:COMM:HAND ON")
                 self._read_ack(required=False)
-                self._identity = self.query("*IDN?")
-                self._detected_model = self.query("SYST:INF:MOD?")
-                self._serial_number = self.query("SYST:INF:SNUM?")
-                self._wavelength_nm = self._query_float("SYST:INF:WAV?")
+                self._identity = self._query_device("*IDN?")
+                self._detected_model = self._query_device("SYST:INF:MOD?")
+                self._serial_number = self._query_device("SYST:INF:SNUM?")
+                self._wavelength_nm = self._query_device_float("SYST:INF:WAV?")
                 self._minimum_power_mw = self._watts_to_mw(
-                    self._query_float("SOUR:POW:LIM:LOW?")
+                    self._query_device_float("SOUR:POW:LIM:LOW?")
                 )
                 self._maximum_power_mw = self._watts_to_mw(
-                    self._query_float("SOUR:POW:LIM:HIGH?")
+                    self._query_device_float("SOUR:POW:LIM:HIGH?")
                 )
                 self._validate_identity()
                 self._last_error = None
@@ -200,6 +204,24 @@ class CoherentObisLaser:
             raise ObisProtocolError(f"{command}: non-finite number {value!r}")
         return number
 
+    def _query_device(self, command):
+        return self.query(self._indexed_command(command))
+
+    def _command_device(self, command):
+        return self.command(self._indexed_command(command))
+
+    def _query_device_float(self, command):
+        return self._query_float(self._indexed_command(command))
+
+    def _indexed_command(self, command):
+        if command.startswith("*"):
+            name, separator, remainder = command.partition("?")
+            return f"{name}{self.device_index}{separator}{remainder}"
+        base, separator, remainder = command.partition(":")
+        if base.upper() in {"SYST", "SYSTEM", "SOUR", "SOURCE"}:
+            return f"{base}{self.device_index}{separator}{remainder}"
+        raise ValueError(f"Cannot add OBIS device index to command: {command}")
+
     def _validate_identity(self):
         if "OBIS" not in f"{self._identity} {self._detected_model}".upper():
             raise ObisIdentityError(
@@ -223,37 +245,37 @@ class CoherentObisLaser:
             )
 
     def get_emission(self):
-        return self.query("SOUR:AM:STAT?").upper()
+        return self._query_device("SOUR:AM:STAT?").upper()
 
     def set_emission(self, enabled):
         requested = "ON" if enabled else "OFF"
-        self.command(f"SOUR:AM:STAT {requested}")
+        self._command_device(f"SOUR:AM:STAT {requested}")
         actual = self.get_emission()
         if actual != requested:
             raise ObisProtocolError(f"Emission verification failed: requested {requested}, got {actual}")
         return actual
 
     def get_modulation_source(self):
-        return self.query("SOUR:AM:SOUR?").upper()
+        return self._query_device("SOUR:AM:SOUR?").upper()
 
     def set_modulation_source(self, mode):
         mode = mode.upper()
         if mode not in self.VALID_MODES:
             raise ValueError(f"Unsupported OBIS modulation mode: {mode}")
         if mode in {"CWP", "CWC"}:
-            self.command(f"SOUR:AM:INT {mode}")
+            self._command_device(f"SOUR:AM:INT {mode}")
         else:
-            self.command(f"SOUR:AM:EXT {mode}")
+            self._command_device(f"SOUR:AM:EXT {mode}")
         actual = self.get_modulation_source()
         if actual != mode:
             raise ObisProtocolError(f"Mode verification failed: requested {mode}, got {actual}")
         return actual
 
     def get_power_setpoint_mw(self):
-        return self._watts_to_mw(self._query_float("SOUR:POW:LEV:IMM:AMPL?"))
+        return self._watts_to_mw(self._query_device_float("SOUR:POW:LEV:IMM:AMPL?"))
 
     def get_measured_power_mw(self):
-        return self._watts_to_mw(self._query_float("SOUR:POW:LEV?"))
+        return self._watts_to_mw(self._query_device_float("SOUR:POW:LEV?"))
 
     def set_power_mw(self, power_mw):
         power_mw = float(power_mw)
@@ -266,7 +288,7 @@ class CoherentObisLaser:
                 f"Power must be between {self._minimum_power_mw:g} and "
                 f"{self._maximum_power_mw:g} mW"
             )
-        self.command(f"SOUR:POW:LEV:IMM:AMPL {power_mw / 1000:.6f}")
+        self._command_device(f"SOUR:POW:LEV:IMM:AMPL {power_mw / 1000:.6f}")
         actual = self.get_power_setpoint_mw()
         if not math.isclose(actual, power_mw, rel_tol=1e-4, abs_tol=1e-3):
             raise ObisProtocolError(
@@ -305,10 +327,16 @@ class CoherentObisLaser:
                 emission=self._safe_query(self.get_emission, "UNKNOWN"),
                 modulation_source=self._safe_query(self.get_modulation_source, "UNKNOWN"),
                 interlock=self._safe_query(lambda: self.query("SYST:LOCK?"), "UNKNOWN"),
-                fault=self._safe_query(lambda: self.query("SYST:FAULT?"), "UNKNOWN"),
-                status=self._safe_query(lambda: self.query("SYST:STAT?"), "UNKNOWN"),
+                fault=self._safe_query(lambda: self._query_device("SYST:FAULT?"), "UNKNOWN"),
+                controller_fault=self._safe_query(
+                    lambda: self.query("SYST:FAULT?"), "UNKNOWN"
+                ),
+                status=self._safe_query(lambda: self._query_device("SYST:STAT?"), "UNKNOWN"),
+                controller_status=self._safe_query(
+                    lambda: self.query("SYST:STAT?"), "UNKNOWN"
+                ),
                 baseplate_temperature=self._safe_query(
-                    lambda: self.query("SOUR:TEMP:BASE?"), "Unavailable"
+                    lambda: self._query_device("SOUR:TEMP:BASE?"), "Unavailable"
                 ),
                 error=self._last_error,
             )

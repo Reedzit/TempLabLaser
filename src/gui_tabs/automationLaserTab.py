@@ -809,7 +809,9 @@ class READMEGenerator:
             ("modulation_source", "Modulation Source"),
             ("interlock", "Interlock"),
             ("fault", "Fault"),
+            ("controller_fault", "Controller Fault"),
             ("status", "Status"),
+            ("controller_status", "Controller Status"),
             ("baseplate_temperature", "Baseplate Temperature"),
             ("error", "Last Error"),
         )

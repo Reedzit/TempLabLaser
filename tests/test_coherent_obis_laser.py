@@ -39,20 +39,22 @@ class FakeSerial:
 def standard_responses(wavelength="660", maximum="0.075"):
     return {
         "SYST:COMM:HAND ON": [["OK"]],
-        "*IDN?": [[f"Coherent, Inc - OBIS {wavelength} Laser", "OK"]],
-        "SYST:INF:MOD?": [[f"OBIS {wavelength}", "OK"]],
-        "SYST:INF:SNUM?": [["SN123", "OK"]],
-        "SYST:INF:WAV?": [[wavelength, "OK"]],
-        "SOUR:POW:LIM:LOW?": [["0.001", "OK"]],
-        "SOUR:POW:LIM:HIGH?": [[maximum, "OK"]],
-        "SOUR:POW:LEV:IMM:AMPL?": [["0.010", "OK"]],
-        "SOUR:POW:LEV?": [["0.0095", "OK"]],
-        "SOUR:AM:STAT?": [["OFF", "OK"]],
-        "SOUR:AM:SOUR?": [["ANALOG", "OK"]],
+        "*IDN1?": [[f"Coherent, Inc - OBIS {wavelength} Laser", "OK"]],
+        "SYST1:INF:MOD?": [[f"OBIS {wavelength}", "OK"]],
+        "SYST1:INF:SNUM?": [["SN123", "OK"]],
+        "SYST1:INF:WAV?": [[wavelength, "OK"]],
+        "SOUR1:POW:LIM:LOW?": [["0.001", "OK"]],
+        "SOUR1:POW:LIM:HIGH?": [[maximum, "OK"]],
+        "SOUR1:POW:LEV:IMM:AMPL?": [["0.010", "OK"]],
+        "SOUR1:POW:LEV?": [["0.0095", "OK"]],
+        "SOUR1:AM:STAT?": [["OFF", "OK"]],
+        "SOUR1:AM:SOUR?": [["ANALOG", "OK"]],
         "SYST:LOCK?": [["ON", "OK"]],
-        "SYST:FAULT?": [["00000000", "OK"]],
-        "SYST:STAT?": [["00000000", "OK"]],
-        "SOUR:TEMP:BASE?": [["25.0C", "OK"]],
+        "SYST1:FAULT?": [["00000000", "OK"]],
+        "SYST:FAULT?": [["80000000", "OK"]],
+        "SYST1:STAT?": [["00000000", "OK"]],
+        "SYST:STAT?": [["80000000", "OK"]],
+        "SOUR1:TEMP:BASE?": [["25.0C", "OK"]],
     }
 
 
@@ -77,9 +79,10 @@ class CoherentObisLaserTests(unittest.TestCase):
         self.assertEqual(660.0, snapshot.wavelength_nm)
         self.assertEqual(75.0, snapshot.maximum_power_mw)
         commands = [payload.decode("ascii").strip() for payload in fake.writes]
-        self.assertNotIn("SOUR:AM:STAT ON", commands)
-        self.assertNotIn("SOUR:AM:STAT OFF", commands)
-        self.assertFalse(any(command.startswith("SOUR:AM:INT") for command in commands))
+        self.assertIn("*IDN1?", commands)
+        self.assertNotIn("SOUR1:AM:STAT ON", commands)
+        self.assertNotIn("SOUR1:AM:STAT OFF", commands)
+        self.assertFalse(any(command.startswith("SOUR1:AM:INT") for command in commands))
         self.assertTrue(all(payload.endswith(b"\r\n") for payload in fake.writes))
 
     def test_rejects_wrong_wavelength(self):
@@ -98,22 +101,22 @@ class CoherentObisLaserTests(unittest.TestCase):
 
     def test_power_is_validated_and_verified_in_milliwatts(self):
         responses = standard_responses()
-        responses["SOUR:POW:LEV:IMM:AMPL 0.020000"] = [["OK"]]
-        responses["SOUR:POW:LEV:IMM:AMPL?"] = [["0.010", "OK"], ["0.020", "OK"]]
+        responses["SOUR1:POW:LEV:IMM:AMPL 0.020000"] = [["OK"]]
+        responses["SOUR1:POW:LEV:IMM:AMPL?"] = [["0.010", "OK"], ["0.020", "OK"]]
         laser, fake = self.build_laser(responses)
         laser.connect()
 
         self.assertEqual(20.0, laser.set_power_mw(20))
-        self.assertIn(b"SOUR:POW:LEV:IMM:AMPL 0.020000\r\n", fake.writes)
+        self.assertIn(b"SOUR1:POW:LEV:IMM:AMPL 0.020000\r\n", fake.writes)
         with self.assertRaises(ValueError):
             laser.set_power_mw(80)
 
     def test_emission_and_mode_changes_are_verified(self):
         responses = standard_responses()
-        responses["SOUR:AM:STAT ON"] = [["OK"]]
-        responses["SOUR:AM:STAT?"] = [["OFF", "OK"], ["ON", "OK"]]
-        responses["SOUR:AM:INT CWP"] = [["OK"]]
-        responses["SOUR:AM:SOUR?"] = [["ANALOG", "OK"], ["CWP", "OK"]]
+        responses["SOUR1:AM:STAT ON"] = [["OK"]]
+        responses["SOUR1:AM:STAT?"] = [["OFF", "OK"], ["ON", "OK"]]
+        responses["SOUR1:AM:INT CWP"] = [["OK"]]
+        responses["SOUR1:AM:SOUR?"] = [["ANALOG", "OK"], ["CWP", "OK"]]
         laser, _fake = self.build_laser(responses)
         laser.connect()
 
@@ -122,7 +125,7 @@ class CoherentObisLaserTests(unittest.TestCase):
 
     def test_protocol_errors_include_rejected_command(self):
         responses = standard_responses()
-        responses["SOUR:AM:STAT ON"] = [["ERR-102"]]
+        responses["SOUR1:AM:STAT ON"] = [["ERR-102"]]
         laser, _fake = self.build_laser(responses)
         laser.connect()
 
@@ -131,7 +134,7 @@ class CoherentObisLaserTests(unittest.TestCase):
 
     def test_snapshot_tolerates_unsupported_optional_query(self):
         responses = standard_responses()
-        responses["SOUR:POW:LEV?"] = [["ERR-100"]]
+        responses["SOUR1:POW:LEV?"] = [["ERR-100"]]
         laser, _fake = self.build_laser(responses)
         laser.connect()
 
@@ -140,6 +143,15 @@ class CoherentObisLaserTests(unittest.TestCase):
         self.assertIsNone(snapshot.measured_power_mw)
         self.assertEqual("OFF", snapshot.emission)
         self.assertIn("ERR-100", snapshot.error)
+
+    def test_snapshot_separates_laser_and_controller_fault_words(self):
+        laser, _fake = self.build_laser()
+        laser.connect()
+
+        snapshot = laser.snapshot()
+
+        self.assertEqual("00000000", snapshot.fault)
+        self.assertEqual("80000000", snapshot.controller_fault)
 
 
 if __name__ == "__main__":

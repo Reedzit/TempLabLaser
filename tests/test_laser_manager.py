@@ -17,6 +17,7 @@ class FakeLaser:
         self.emission = "OFF"
         self.power = 5.0
         self.fault = "00000000"
+        self.controller_fault = "80000000"
         self.calls = []
         self.fail_power = False
         self.fail_disable = False
@@ -61,6 +62,7 @@ class FakeLaser:
             emission=self.emission,
             modulation_source=self.mode,
             fault=self.fault,
+            controller_fault=self.controller_fault,
             interlock="ON",
         )
 
@@ -115,6 +117,22 @@ class LaserManagerTests(unittest.TestCase):
         self.green.fault = "00000001"
 
         with self.assertRaisesRegex(ObisError, "reports fault"):
+            self.manager.manual_enable("green", 10)
+
+        self.assertEqual([("emission", False)], self.green.calls)
+
+    def test_controller_source_bit_does_not_block_manual_enable(self):
+        self.manager.connect("green")
+
+        snapshot = self.manager.manual_enable("green", 10)
+
+        self.assertEqual("ON", snapshot.emission)
+
+    def test_active_controller_fault_blocks_manual_enable(self):
+        self.manager.connect("green")
+        self.green.controller_fault = "80000001"
+
+        with self.assertRaisesRegex(ObisError, "controller reports fault"):
             self.manager.manual_enable("green", 10)
 
         self.assertEqual([("emission", False)], self.green.calls)

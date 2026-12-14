@@ -77,6 +77,11 @@ class LaserManager:
                 snapshot = laser.snapshot()
                 if not self._fault_is_clear(snapshot.fault):
                     raise ObisError(f"{name.title()} laser reports fault {snapshot.fault}")
+                if not self._fault_is_clear(snapshot.controller_fault, controller=True):
+                    raise ObisError(
+                        f"{name.title()} laser controller reports fault "
+                        f"{snapshot.controller_fault}"
+                    )
                 if not self._interlock_is_closed(snapshot.interlock):
                     raise ObisError(
                         f"{name.title()} laser interlock is not confirmed closed: {snapshot.interlock}"
@@ -150,9 +155,17 @@ class LaserManager:
             raise ValueError(f"Unknown laser: {name}") from exc
 
     @staticmethod
-    def _fault_is_clear(fault):
+    def _fault_is_clear(fault, controller=False):
         normalized = str(fault).strip().upper()
-        return normalized in {"0", "00000000", "NO FAULT", "NO ERROR", '0,"NO ERROR"'}
+        if normalized in {"NO FAULT", "NO ERROR", '0,"NO ERROR"'}:
+            return True
+        try:
+            value = int(normalized.removeprefix("0X"), 16)
+        except ValueError:
+            return False
+        if controller:
+            value &= 0x7FFFFFFF
+        return value == 0
 
     @staticmethod
     def _interlock_is_closed(interlock):

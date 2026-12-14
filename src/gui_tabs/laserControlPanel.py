@@ -124,7 +124,8 @@ class LaserControlPanel:
         state["details"].set(
             f"Emission: {snapshot.emission} | Mode: {snapshot.modulation_source} | "
             f"Setpoint: {setpoint} | Measured: {measured} | Interlock: {snapshot.interlock} | "
-            f"Fault: {snapshot.fault} | Temperature: {snapshot.baseplate_temperature}"
+            f"Laser fault: {snapshot.fault} | Controller fault: {snapshot.controller_fault} | "
+            f"Temperature: {snapshot.baseplate_temperature}"
         )
         if not state["power"].get() and snapshot.setpoint_mw is not None:
             state["power"].set(f"{snapshot.setpoint_mw:g}")
