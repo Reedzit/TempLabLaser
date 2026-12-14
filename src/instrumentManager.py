@@ -373,11 +373,20 @@ class InstrumentInitialize:
     def automatic_measuring(self, settings, filepath, convergence_check, degree=None, plot_code="Default", *, before_sweep=None):
         """Run and persist a standalone sweep while preserving the legacy GUI API."""
         print("Automation Beginning!")
-        _freq, _amp, _offset, _time_step, _step_count, spot_distance, _spacing = settings
         if not self.workflow_lock.acquire(blocking=False):
             self.automation_status = "error: instruments are in use by another workflow"
             print("Automation could not start because the instruments are already in use.")
             return pd.DataFrame()
+        try:
+            return self.measure_reserved(settings, filepath, convergence_check, degree,
+                                         before_sweep=before_sweep)
+        finally:
+            self.workflow_lock.release()
+
+    def measure_reserved(self, settings, filepath, convergence_check, degree=None, *, before_sweep=None,
+                         cancel_event=None):
+        """Run and save one sweep inside the calling workflow's reservation."""
+        spot_distance = settings[5]
         self.automation_running = True
         self.automation_status = "running"
         data = pd.DataFrame()
@@ -385,7 +394,7 @@ class InstrumentInitialize:
 
         def should_cancel():
             nonlocal cancel_requested
-            if not self.automation_running:
+            if not self.automation_running or (cancel_event is not None and cancel_event.is_set()):
                 cancel_requested = True
                 return True
             if not self.q.empty():
@@ -435,8 +444,6 @@ class InstrumentInitialize:
             except Exception as exc:
                 self.automation_status = f"error saving measurement: {exc}"
                 raise
-            finally:
-                self.workflow_lock.release()
         return data
 
     def close(self):

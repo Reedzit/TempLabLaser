@@ -1,3 +1,4 @@
+from src.workflowControl import start_reserved_worker
 import tkinter as tk
 import tkinter.filedialog
 from tkinter import ttk
@@ -290,7 +291,8 @@ class RasteringTab:
             except Exception as e:
                 self.parent.after(0, lambda: self.progressText.set(f"Error: {e}"))
 
-        threading.Thread(target=do_return).start()
+        if start_reserved_worker(self.instruments.workflow_lock, do_return) is None:
+            self.progressText.set("Instruments are in use by another workflow")
 
     def update_measurement_estimate(self):
         try:

@@ -331,6 +331,7 @@ class AutomationTab:
             self.measurement_thread.start()
 
     def stop_and_wait(self, timeout=2.0):
+        self.main_gui.automationTabObject.manager.cancel_rotation.set()
         self.instruments.automation_running = False
         self.instruments.q.put("stop")
         thread = self.measurement_thread
@@ -351,6 +352,13 @@ class AutomationTab:
 
 
     def end_automation(self):
+        manager = self.main_gui.automationTabObject.manager
+        if manager.running:
+            manager.cancel_rotation.set()
+            if self.instruments.automation_running:
+                self.instruments.automation_running = False
+            self.automationTxtBx.insert("1.0", "Stopping rotation automation...\n")
+            return
         print("Ending Automation...")
         # Put stop signal in queue in case automation is still going
         self.instruments.q.put("stop")
@@ -465,6 +473,7 @@ class AutomationTab:
         automation_status = self.instruments.automation_status
         if (
             automation_status
+            and not self.main_gui.automationTabObject.manager.running
             and automation_status != "running"
             and self.startMeasurements["state"] == "disabled"
         ):

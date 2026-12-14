@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import threading
 
 from src.coherentObisLaser import CoherentObisLaser, ObisError
@@ -32,15 +33,15 @@ class LaserManager:
             for name, config in self.CONFIG.items()
         }
         self._manual_prior_modes = {}
-        self._manual_lasers = set()
         self._workflow_lock = workflow_lock or threading.Lock()
         self._lock = threading.RLock()
 
     def connect(self, name):
-        return self._laser(name).connect()
+        with self._manual_command():
+            return self._laser(name).connect()
 
     def disconnect(self, name):
-        with self._lock:
+        with self._manual_command():
             laser = self._laser(name)
             error = None
             try:
@@ -52,7 +53,6 @@ class LaserManager:
                 laser.disconnect()
             if error is not None:
                 raise error
-            self._release_manual_workflow(name)
             return laser.snapshot()
 
     def snapshot(self, name):
@@ -63,11 +63,10 @@ class LaserManager:
 
     def manual_enable(self, name, power_mw):
         """Temporarily enter CWP mode, set power, and enable emission."""
-        with self._lock:
+        with self._manual_command():
             laser = self._laser(name)
             if not laser.connected:
                 raise ObisError(f"{name.title()} laser is not connected")
-            self._acquire_manual_workflow(name)
 
             try:
                 snapshot = laser.snapshot()
@@ -88,7 +87,6 @@ class LaserManager:
                     raise ObisError(
                         f"{original_error}; cleanup also failed: {cleanup_error}"
                     ) from original_error
-                self._release_manual_workflow(name)
                 raise
 
     def enable_analog_power(self, name):
@@ -96,11 +94,10 @@ class LaserManager:
         if name != "red":
             raise ObisError("Analog power control is only configured for the red laser")
 
-        with self._lock:
+        with self._manual_command():
             laser = self._laser(name)
             if not laser.connected:
                 raise ObisError("Red laser is not connected")
-            self._acquire_manual_workflow(name)
 
             try:
                 self._validate_emission_ready(name, laser.snapshot())
@@ -119,10 +116,8 @@ class LaserManager:
                     raise ObisError(
                         f"{original_error}; cleanup also failed: {cleanup_error}"
                     ) from original_error
-                self._release_manual_workflow(name)
                 raise
 
-            self._release_manual_workflow(name)
             return snapshot
 
     def capture_rotation_image(self, save_image, path):
@@ -178,9 +173,8 @@ class LaserManager:
                 raise
 
     def manual_disable(self, name):
-        with self._lock:
+        with self._manual_command():
             self._stop_and_restore(name)
-            self._release_manual_workflow(name)
             return self._laser(name).snapshot()
 
     def _stop_and_restore(self, name):
@@ -201,7 +195,6 @@ class LaserManager:
                     except Exception as exc:
                         errors.append(f"{name}: {exc}")
                 laser.disconnect()
-                self._release_manual_workflow(name)
             return errors
 
     def _laser(self, name):
@@ -239,13 +232,12 @@ class LaserManager:
     def _interlock_is_closed(interlock):
         return str(interlock).strip().upper() in {"ON", "1", "CLOSED"}
 
-    def _acquire_manual_workflow(self, name):
-        if not self._manual_lasers and not self._workflow_lock.acquire(blocking=False):
+    @contextmanager
+    def _manual_command(self):
+        if not self._workflow_lock.acquire(blocking=False):
             raise ObisError("Instruments are in use by another workflow")
-        self._manual_lasers.add(name)
-
-    def _release_manual_workflow(self, name):
-        if name in self._manual_lasers:
-            self._manual_lasers.remove(name)
-            if not self._manual_lasers:
-                self._workflow_lock.release()
+        try:
+            with self._lock:
+                yield
+        finally:
+            self._workflow_lock.release()

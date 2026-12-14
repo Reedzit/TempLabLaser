@@ -1,3 +1,4 @@
+import threading
 import unittest
 from types import SimpleNamespace
 
@@ -66,6 +67,7 @@ class FakeValue:
 class HexapodCommandControlTests(unittest.TestCase):
     def test_main_controls_and_other_tabs_follow_ready_state(self):
         tab = HexapodAutomationTab.__new__(HexapodAutomationTab)
+        tab.instruments = SimpleNamespace(workflow_lock=threading.Lock())
         command_button_names = (
             "homeHexapodButton",
             "controlOnHexapodButton",
@@ -225,6 +227,7 @@ class HexapodCommandControlTests(unittest.TestCase):
 
     def test_saves_rotation_pivot_bias_from_gui(self):
         tab = HexapodAutomationTab.__new__(HexapodAutomationTab)
+        tab.instruments = SimpleNamespace(workflow_lock=threading.Lock())
         saved = []
         tab.hexapod = SimpleNamespace(
             set_rotation_pivot_bias=lambda bias: saved.append(bias) or tuple(bias)
@@ -284,6 +287,7 @@ class HexapodCommandControlTests(unittest.TestCase):
 
     def test_infeasible_manual_move_is_shown(self):
         tab = HexapodAutomationTab.__new__(HexapodAutomationTab)
+        tab.instruments = SimpleNamespace(workflow_lock=threading.Lock())
         tab.hexapod = SimpleNamespace(ready_for_commands=True)
         tab.parent = SimpleNamespace(update_idletasks=lambda: None)
         tab.update_command_controls = lambda **options: None

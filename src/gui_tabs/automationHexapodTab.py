@@ -1,3 +1,4 @@
+from src.workflowControl import manual_command, start_reserved_worker
 import tkinter as tk
 import tkinter.filedialog
 from tkinter import ttk
@@ -308,12 +309,13 @@ class HexapodAutomationTab:
                 print("Hexapod is not connected.")
         if self.hexapod is not None:
             # Run the print in a separate thread to avoid blocking the GUI
-            threading.Thread(target=actually_print).start()
+            start_reserved_worker(self.instruments.workflow_lock, actually_print)
         else:
             print("Hexapod is not connected.")
 
     def _update_measurement_estimates(self):
         automation_tab = getattr(self.main_gui, "automationTabObject", None)
+        ready = ready and not self.instruments.workflow_lock.locked()
         raster_tab = getattr(self.main_gui, "rasteringTabObject", None)
         for tab in (automation_tab, raster_tab):
             if tab is not None and hasattr(tab, "update_measurement_estimate"):
@@ -328,6 +330,7 @@ class HexapodAutomationTab:
             print(self.stepFileLocation)
             return None
 
+    @manual_command
     def connect_hexapod(self):
         self.connectHexapodButton.configure(state=tk.DISABLED)
         self.hexapodStatusLabel.configure(text="Connecting to Hexapod...", fg="black")
@@ -342,6 +345,24 @@ class HexapodAutomationTab:
             self.connectHexapodButton.configure(state=tk.NORMAL)
 
     def run_hexapod_command(self, command, report_move=False):
+        # Motion completion is asynchronous even though the controller accepts the command here.
+        lock = self.instruments.workflow_lock
+        if not lock.acquire(blocking=False):
+            self.moveResultLabel.configure(text="Instruments are in use", fg="red")
+            return
+        try:
+            return self._submit_hexapod_command(command, report_move)
+        finally:
+            motion = getattr(self.hexapod, "commandResolutionThread", None)
+            if motion is None or not motion.is_alive():
+                lock.release()
+            else:
+                def release_after_motion():
+                    motion.join()
+                    lock.release()
+                threading.Thread(target=release_after_motion, daemon=True).start()
+
+    def _submit_hexapod_command(self, command, report_move):
         if self.hexapod is None or not getattr(self.hexapod, "ready_for_commands", False):
             return
         self.hexapod.ready_for_commands = False
@@ -372,6 +393,7 @@ class HexapodAutomationTab:
             command = lambda: self.hexapod.rotate(rotation)
         self.run_hexapod_command(command, report_move=True)
 
+    @manual_command
     def save_rotation_pivot_bias(self):
         try:
             bias = self.hexapod.set_rotation_pivot_bias((
@@ -388,7 +410,7 @@ class HexapodAutomationTab:
         return bias
 
     def open_center_finder(self):
-        launch_center_finder_popup(self.parent.winfo_toplevel(), self.hexapod)
+        launch_center_finder_popup(self.parent.winfo_toplevel(), self.hexapod, self.instruments.workflow_lock)
 
     def update_hexapod_status(self):
         connected = self.hexapod is not None and getattr(self.hexapod, "ssh_API", None) is not None
@@ -460,6 +482,7 @@ class HexapodAutomationTab:
         )
 
     def update_command_controls(self, connected, ready):
+        ready = ready and not self.instruments.workflow_lock.locked()
         raster_tab = getattr(getattr(self, "main_gui", None), "rasteringTabObject", None)
         raster_running = bool(raster_tab and getattr(raster_tab, "scan_running", False))
         state = tk.NORMAL if ready and not raster_running else tk.DISABLED

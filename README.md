@@ -69,7 +69,7 @@ The Laser Automation tab can connect manually to the two USB lasers:
 
 Close Coherent Connection before connecting because it holds the serial ports open. Connecting only reads and validates device state; it does not change emission, power, or modulation mode.
 
-Both lasers can connect in any supported modulation mode. **Enable CW** temporarily selects internal constant-power mode. **Disable** turns emission off and restores the mode that was active before manual CW control. Laser controls are blocked while a measurement workflow owns the instruments.
+Both lasers can connect in any supported modulation mode. **Enable CW** temporarily selects internal constant-power mode. **Disable** turns emission off and restores the mode that was active before manual CW control. You can start rotation with either laser already emitting. Rotation reserves the instruments through the final move and keeps the selected laser settings for each measurement. With rotation screenshots enabled, it temporarily uses 1 mW CW before each sweep and restores both lasers before collecting data.
 
 On the red panel, **Analog Power** hands power control to signal generator channel 1. Check the generator settings before confirming. The GUI switches emission off, selects external analog mode, then enables emission. The existing generator voltage can produce laser output immediately. Once the laser confirms the handoff, measurement workflows can use the generator. **Disable** turns emission off.
 

@@ -87,9 +87,24 @@ class LaserManagerTests(unittest.TestCase):
         self.assertEqual("ANALOG", self.manager.manual_disable("red").modulation_source)
         self.assertEqual("ON", self.green.emission)
         self.manager.enable_analog_power("red")
-        self.assertTrue(self.manager._workflow_lock.locked())
+        self.assertFalse(self.manager._workflow_lock.locked())
         self.manager.manual_disable("green")
         self.assertFalse(self.manager._workflow_lock.locked())
+
+    def test_rotation_can_reserve_both_active_lasers_without_changing_settings(self):
+        for name in self.manager.lasers:
+            self.manager.connect(name)
+            self.manager.manual_enable(name, 7)
+        self.manager.enable_analog_power("red")
+        with self.manager._workflow_lock:
+            for name, laser in self.manager.lasers.items():
+                before = laser.snapshot()
+                for command in (self.manager.manual_disable, self.manager.disconnect, self.manager.connect):
+                    with self.assertRaisesRegex(ObisError, "another workflow"):
+                        command(name)
+                self.assertEqual(before, laser.snapshot())
+        self.assertEqual("ON", self.green.emission)
+        self.assertEqual("ANALOG", self.red.mode)
 
     def test_measurement_lock_still_blocks_green_cw(self):
         self.manager.connect("green")
@@ -176,7 +191,7 @@ class LaserManagerTests(unittest.TestCase):
             self.manager.enable_analog_power("red")
 
         self.assertEqual([("emission", False)] * 2, self.red.calls)
-        self.assertTrue(self.manager._workflow_lock.locked())
+        self.assertFalse(self.manager._workflow_lock.locked())
         self.red.fail_disable = False
         stopped = self.manager.manual_disable("red")
         self.assertEqual(("OFF", "ANALOG"), (stopped.emission, stopped.modulation_source))
@@ -269,15 +284,15 @@ class LaserManagerTests(unittest.TestCase):
 
         self.assertEqual([("emission", False)], self.green.calls)
 
-    def test_manual_emission_holds_workflow_lock_until_disabled(self):
+    def test_manual_emission_leaves_instruments_available(self):
         self.manager.connect("red")
         self.manager.manual_enable("red", 10)
 
-        self.assertTrue(self.manager._workflow_lock.locked())
+        self.assertFalse(self.manager._workflow_lock.locked())
         self.manager.manual_disable("red")
         self.assertFalse(self.manager._workflow_lock.locked())
 
-    def test_failed_disable_keeps_workflow_blocked(self):
+    def test_failed_disable_releases_command_reservation(self):
         self.manager.connect("red")
         self.manager.manual_enable("red", 10)
         self.red.fail_disable = True
@@ -285,7 +300,7 @@ class LaserManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(ObisError, "disable failed"):
             self.manager.manual_disable("red")
 
-        self.assertTrue(self.manager._workflow_lock.locked())
+        self.assertFalse(self.manager._workflow_lock.locked())
 
     def test_close_disables_and_restores_connected_red(self):
         self.manager.connect("red")

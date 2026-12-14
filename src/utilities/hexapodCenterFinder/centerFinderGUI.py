@@ -40,12 +40,16 @@ class PowerMeterConnection:
         return float(power)
 
 
+from src.workflowControl import start_reserved_worker
+
+
 class CenterFinderGUI(tk.Toplevel):
-    def __init__(self, parent=None, hexapod=None):
+    def __init__(self, parent=None, hexapod=None, workflow_lock=None):
         super().__init__(parent)
         self.title("Hexapod Center Finder")
         self.geometry("800x700")
 
+        self.workflow_lock = workflow_lock or threading.Lock()
         self.hexapod = hexapod
         self.power_meter = None
         self._plot_running = False
@@ -209,10 +213,14 @@ class CenterFinderGUI(tk.Toplevel):
         )
         target = self._run_alignment if align else self._run_search
         args = (settings, height_offset) if align else (settings,)
-        self._search_thread = threading.Thread(
-            target=target, args=args, daemon=True
-        )
-        self._search_thread.start()
+        self._search_thread = start_reserved_worker(self.workflow_lock, target, args, daemon=True)
+        if self._search_thread is None:
+            self._search_running = False
+            self.start_button.configure(state=tk.NORMAL)
+            self.align_button.configure(state=tk.NORMAL)
+            self.cancel_button.configure(state=tk.DISABLED)
+            self.plot_button.configure(state=tk.NORMAL)
+            self.search_status.set("Instruments are in use by another workflow")
 
     def _run_search(self, settings):
         try:
@@ -395,8 +403,8 @@ class CenterFinderGUI(tk.Toplevel):
         self.destroy()
 
 
-def launch_center_finder_popup(parent=None, hexapod=None):
-    return CenterFinderGUI(parent, hexapod)
+def launch_center_finder_popup(parent=None, hexapod=None, workflow_lock=None):
+    return CenterFinderGUI(parent, hexapod, workflow_lock)
 
 
 if __name__ == "__main__":

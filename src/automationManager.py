@@ -17,6 +17,7 @@ This should work as follows:
 9. Reset everything
 10. Process Data
 """
+from src.workflowControl import start_reserved_worker
 from functools import partial
 from tkinter import messagebox
 
@@ -36,6 +37,7 @@ class AutomationManager:
         self.main_gui = main_gui
         self.AutomationThread = None
         self.running = False
+        self.cancel_rotation = threading.Event()
         self.laserGUI = self.main_gui.laserTabObject
         self.hexapodGUI = self.main_gui.hexapodTabObject
 
@@ -43,6 +45,7 @@ class AutomationManager:
         if self.running or self.instruments.workflow_lock.locked():
             print("Automation could not start because another workflow is running.")
             return
+        self.cancel_rotation.clear()
         self.running = True
 
         def run():
@@ -53,10 +56,19 @@ class AutomationManager:
                 self.parent.parent.after(0, partial(messagebox.showerror, "Rotation stopped",
                                                     str(exc), parent=self.parent.parent))
             finally:
+                if self.cancel_rotation.is_set():
+                    self.instruments.automation_status = "cancelled"
                 self.running = False
 
-        self.AutomationThread = threading.Thread(target=run)
-        self.AutomationThread.start()
+        try:
+            self.AutomationThread = start_reserved_worker(self.instruments.workflow_lock, run)
+        except BaseException:
+            self.running = False
+            raise
+        if self.AutomationThread is None:
+            self.running = False
+            print("Instruments are busy.")
+            return
         print("Automation started in the background. You can continue using the GUI.")
 
     def endAutomation(self):
@@ -189,7 +201,7 @@ class AutomationManager:
                     align_hexapod_normal(n0, vector)
                     n0 = vector
 
-        self.automationThread = threading.Thread(target=conical_spiral_search, args=(12,)).start()
+        self.automationThread = start_reserved_worker(self.instruments.workflow_lock, conical_spiral_search, (12,))
 
     def endFocussing(self):
         if self.AutomationThread.is_alive():
@@ -342,8 +354,6 @@ class AutomationManager:
                                                                                      [np.array([0, 0, 0])])
         def move(command, *args):
             result = command(*args)
-            if save_image is None:
-                return
             if result != "Success.":
                 raise RuntimeError(f"Rotation move failed: {result}")
             thread = self.hexapod.commandResolutionThread
@@ -360,6 +370,8 @@ class AutomationManager:
 
         # Everything below here should be the main loop
         for i in range(len(hexapod_rotation_stepList)):
+            if self.cancel_rotation.is_set():
+                return
             theta = hexapod_rotation_stepList[i] - hexapod_rotation_stepList[i - 1]
             rotation_vector = np.array([0, 0, theta])
             move(self.hexapod.rotate, rotation_vector)
@@ -377,10 +389,13 @@ class AutomationManager:
                     before_sweep = partial(self.main_gui.laser_manager.capture_rotation_image,
                                            save_image, image_path)
 
-                self.instruments.automatic_measuring(
-                    laserSettings, filepath, convergence_check, degree, before_sweep=before_sweep
+                if self.cancel_rotation.is_set():
+                    return
+                self.instruments.measure_reserved(
+                    laserSettings, filepath, convergence_check, degree, before_sweep=before_sweep,
+                    cancel_event=self.cancel_rotation,
                 )
-                if save_image is not None and self.instruments.automation_status != "completed":
+                if self.instruments.automation_status != "completed":
                     if self.instruments.automation_status != "cancelled":
                         raise RuntimeError(f"Step {i + 1} ({degree:g} degrees): "
                                            f"{self.instruments.automation_status}")

@@ -1,4 +1,4 @@
-import threading
+from src.workflowControl import manual_command, start_reserved_worker
 import time
 import tkinter as tk
 import tkinter.filedialog
@@ -213,17 +213,20 @@ class CameraControlTab:
 
         canvas.bind_all("<MouseWheel>", _on_mousewheel)
 
+    @manual_command
     def connect_camera(self):
         connected = self.camera_manager.connect_camera()
         self.update_status()
         if connected:
             self.capture_frame()
 
+    @manual_command
     def disconnect_camera(self):
         self.stop_stream()
         self.camera_manager.disconnect()
         self.update_status()
 
+    @manual_command
     def load_test_image(self):
         image_path = tk.filedialog.askopenfilename(
             title="Select Test Image",
@@ -393,12 +396,14 @@ class CameraControlTab:
         self.autofocus_running = True
         self.set_focus_buttons_enabled(False)
         self.update_autofocus_status("Autofocus running...")
-        self.autofocus_thread = threading.Thread(
-            target=self.run_autofocus,
-            args=(hexapod, scan_range, step_size, settle_time),
-            daemon=True,
+        self.autofocus_thread = start_reserved_worker(
+            self.instruments.workflow_lock, self.run_autofocus,
+            (hexapod, scan_range, step_size, settle_time), daemon=True,
         )
-        self.autofocus_thread.start()
+        if self.autofocus_thread is None:
+            self.finish_autofocus()
+            self.update_autofocus_status("Instruments are in use by another workflow")
+
 
     def run_autofocus(self, hexapod, scan_range, step_size, settle_time):
         positions = self.build_autofocus_positions(scan_range, step_size)
@@ -475,12 +480,14 @@ class CameraControlTab:
         self.focus_laser_running = True
         self.set_focus_buttons_enabled(False)
         self.update_autofocus_status("Focus laser scan running...")
-        self.focus_laser_thread = threading.Thread(
-            target=self.run_focus_laser,
-            args=(hexapod, scan_range, step_size, settle_time),
-            daemon=True,
+        self.focus_laser_thread = start_reserved_worker(
+            self.instruments.workflow_lock, self.run_focus_laser,
+            (hexapod, scan_range, step_size, settle_time), daemon=True,
         )
-        self.focus_laser_thread.start()
+        if self.focus_laser_thread is None:
+            self.finish_focus_laser()
+            self.update_autofocus_status("Instruments are in use by another workflow")
+
 
     def run_focus_laser(self, hexapod, scan_range, step_size, settle_time):
         positions = self.build_autofocus_positions(scan_range, step_size)
@@ -717,6 +724,7 @@ class CameraControlTab:
             return
         self.apply_camera_setting(self.camera_manager.set_gamma, value)
 
+    @manual_command
     def apply_target_capture_fps(self):
         value = self.get_positive_setting(self.target_capture_fps, "Preview FPS")
         if value is None:
@@ -726,6 +734,7 @@ class CameraControlTab:
         if not success:
             self.write_results(f"Camera setting error: {message}\n")
 
+    @manual_command
     def apply_camera_setting(self, setter, value):
         try:
             success, message = setter(value)
