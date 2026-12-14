@@ -223,9 +223,11 @@ class CoherentObisLaser:
         raise ValueError(f"Cannot add OBIS device index to command: {command}")
 
     def _validate_identity(self):
-        if "OBIS" not in f"{self._identity} {self._detected_model}".upper():
+        expected_model = self._normalize_model(self.expected_model)
+        detected_model = self._normalize_model(self._detected_model)
+        if detected_model != expected_model:
             raise ObisIdentityError(
-                f"Expected a Coherent OBIS on {self.port}, got {self._detected_model}"
+                f"Expected {self.expected_model} on {self.port}, got {self._detected_model}"
             )
         if abs(self._wavelength_nm - self.expected_wavelength_nm) > 1.0:
             raise ObisIdentityError(
@@ -243,6 +245,15 @@ class CoherentObisLaser:
                 f"Expected the {self.expected_maximum_power_mw:g} mW power class on {self.port}, "
                 f"but connected device reports a {self._maximum_power_mw:g} mW limit"
             )
+
+    @staticmethod
+    def _normalize_model(model):
+        normalized = "".join(character for character in str(model).upper() if character.isalnum())
+        if normalized.startswith("OBIS"):
+            normalized = normalized[4:]
+        if normalized.startswith("LS"):
+            normalized = normalized[2:]
+        return normalized
 
     def get_emission(self):
         return self._query_device("SOUR:AM:STAT?").upper()

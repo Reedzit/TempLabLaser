@@ -39,8 +39,8 @@ class FakeSerial:
 def standard_responses(wavelength="660", maximum="0.075"):
     return {
         "SYST:COMM:HAND ON": [["OK"]],
-        "*IDN1?": [[f"Coherent, Inc - OBIS {wavelength} Laser", "OK"]],
-        "SYST1:INF:MOD?": [[f"OBIS {wavelength}", "OK"]],
+        "*IDN1?": [["Coherent, Inc - 660-75FP", "OK"]],
+        "SYST1:INF:MOD?": [["660-75FP", "OK"]],
         "SYST1:INF:SNUM?": [["SN123", "OK"]],
         "SYST1:INF:WAV?": [[wavelength, "OK"]],
         "SOUR1:POW:LIM:LOW?": [["0.001", "OK"]],
@@ -97,6 +97,14 @@ class CoherentObisLaserTests(unittest.TestCase):
         laser, _fake = self.build_laser(standard_responses("660", "0.150"))
 
         with self.assertRaises(ObisIdentityError):
+            laser.connect()
+
+    def test_rejects_wrong_model(self):
+        responses = standard_responses()
+        responses["SYST1:INF:MOD?"] = [["660-150FP", "OK"]]
+        laser, _fake = self.build_laser(responses)
+
+        with self.assertRaisesRegex(ObisIdentityError, "Expected OBIS 660-75FP"):
             laser.connect()
 
     def test_power_is_validated_and_verified_in_milliwatts(self):
