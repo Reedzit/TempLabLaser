@@ -428,6 +428,25 @@ class InstrumentInitialize:
                 print(f"Data saved to {full_path}")
             self.workflow_lock.release()
         return data
+
+    def close(self):
+        """Best-effort safe shutdown for VISA instruments."""
+        if self.fg is not None:
+            for channel in ("C1", "C2"):
+                try:
+                    self.fg.write(f"{channel}:OUTP OFF")
+                except Exception as exc:
+                    print(f"Unable to disable function generator {channel}: {exc}")
+        for instrument in (self.fg, self.lia):
+            if instrument is not None:
+                try:
+                    instrument.close()
+                except Exception:
+                    pass
+        try:
+            self.rm.close()
+        except Exception:
+            pass
                 
 
 

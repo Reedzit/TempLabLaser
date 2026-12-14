@@ -49,10 +49,44 @@ class FakeInstruments:
     lia = None
 
 
+class FakeLaserManager:
+    def snapshots(self):
+        return {
+            "red": {
+                "expected_model": "OBIS 660-75FP",
+                "port": "COM5",
+                "connected": True,
+                "identity": "Coherent OBIS 660",
+                "detected_model": "OBIS 660",
+                "serial_number": "RED123",
+                "wavelength_nm": 660.0,
+                "setpoint_mw": 10.0,
+                "measured_power_mw": 9.8,
+                "emission": "OFF",
+                "modulation_source": "ANALOG",
+                "interlock": "ON",
+                "fault": "00000000",
+                "status": "00000000",
+                "baseplate_temperature": "25.0C",
+                "error": None,
+            },
+            "green": {
+                "expected_model": "OBIS LS 532-120",
+                "port": "COM4",
+                "connected": False,
+                "identity": "Unavailable",
+            },
+        }
+
+
 class MeasurementReadmeComputerVisionTests(unittest.TestCase):
     def build_laser_tab(self, output_path):
         camera_tab = FakeCameraTab()
-        main_gui = type("MainGui", (), {"cameraControlTabObject": camera_tab})()
+        main_gui = type(
+            "MainGui",
+            (),
+            {"cameraControlTabObject": camera_tab, "laser_manager": FakeLaserManager()},
+        )()
         return type(
             "LaserTab",
             (),
@@ -84,6 +118,10 @@ class MeasurementReadmeComputerVisionTests(unittest.TestCase):
         self.assertIn("equivalent diameter 6.00 px", contents)
         self.assertIn("estimated equivalent diameter 0.138-0.204 um", contents)
         self.assertIn("Green Center: (30.00, 40.00) px", contents)
+        self.assertIn("#### Red Laser", contents)
+        self.assertIn("Expected Model: OBIS 660-75FP", contents)
+        self.assertIn("Modulation Source: ANALOG", contents)
+        self.assertIn("#### Green Laser", contents)
 
     def test_missing_camera_frame_is_reported(self):
         laser_tab = self.build_laser_tab("unused")

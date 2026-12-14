@@ -8,6 +8,7 @@ import sys
 import threading
 import queue
 from src.gui_tabs.graph_box import GraphBox
+from src.gui_tabs.laserControlPanel import LaserControlPanel
 import time
 from tkinter import ttk
 from src.measurementTiming import format_duration, frequency_sweep_seconds
@@ -23,6 +24,7 @@ class AutomationTab:
         self.parent = parent
         self.instruments = instruments
         self.main_gui = main_gui
+        self.measurement_thread = None
         self.setup_ui()
 
     def setup_ui(self):
@@ -51,11 +53,19 @@ class AutomationTab:
         input_frame = ttk.LabelFrame(inner_frame, text="Measurement Parameters")
         input_frame.grid(row=0, column=0, columnspan=4, padx=10, pady=5, sticky='nsew')
 
+        laser_frame = ttk.LabelFrame(inner_frame, text="Coherent Lasers")
+        laser_frame.grid(row=1, column=0, columnspan=4, padx=10, pady=5, sticky='nsew')
+        self.laser_controls = LaserControlPanel(
+            laser_frame,
+            self.main_gui.laser_manager,
+            workflow_locked=self.instruments.workflow_lock.locked,
+        )
+
         control_frame = ttk.LabelFrame(inner_frame, text="Measurement Control")
-        control_frame.grid(row=1, column=0, columnspan=4, padx=10, pady=5, sticky='nsew')
+        control_frame.grid(row=2, column=0, columnspan=4, padx=10, pady=5, sticky='nsew')
 
         output_frame = ttk.LabelFrame(inner_frame, text="Output and Status")
-        output_frame.grid(row=2, column=0, columnspan=4, padx=10, pady=5, sticky='nsew')
+        output_frame.grid(row=3, column=0, columnspan=4, padx=10, pady=5, sticky='nsew')
 
         # Parameter inputs (in input_frame)
         self.start_label = tk.Label(input_frame, text="INITIAL VALUE")
@@ -314,8 +324,19 @@ class AutomationTab:
         self.generate_readme_automated(filepath)
         
         if begin == True:
-            threading.Thread(target=self.instruments.automatic_measuring, 
-                             args=(self.laser_settings, filepath, self.wait_for_convergence.get())).start()
+            self.measurement_thread = threading.Thread(
+                target=self.instruments.automatic_measuring,
+                args=(self.laser_settings, filepath, self.wait_for_convergence.get()),
+                daemon=True,
+            )
+            self.measurement_thread.start()
+
+    def stop_and_wait(self, timeout=2.0):
+        self.instruments.automation_running = False
+        self.instruments.q.put("stop")
+        thread = self.measurement_thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=timeout)
 
     def _set_measurement_controls(self, running):
         if running:
@@ -499,7 +520,7 @@ class READMEGenerator:
         self.red_characterization = "NA"
         self.beam_distance = "NA"
         self.computer_vision_status = "Not collected"
-        self.green_power = "NA"
+        self.laser_snapshots = {}
         self.lowest_freq = "NA"
         self.highest_freq = "NA"
         self.freq_mode = "NA"
@@ -622,7 +643,8 @@ class READMEGenerator:
         self.beam_offset = laser_gui.distanceInput.get()
         self.beam_angle = laser_gui.angleInput.get()
         self._collect_computer_vision(laser_gui)
-        self.green_power = "coherent connection not yet connected to GUI"
+        laser_manager = getattr(laser_gui.main_gui, "laser_manager", None)
+        self.laser_snapshots = laser_manager.snapshots() if laser_manager is not None else {}
         self.lowest_freq = laser_gui.freqInitialInput.get()
         self.highest_freq = laser_gui.freqFinalInput.get()
         self.freq_mode = laser_gui.spacing_selector_var.get()
@@ -714,6 +736,7 @@ class READMEGenerator:
         print("Collecting information for README...")
         print("Generating README...")
         lia_lines = "\n".join([f"{key}: {value}" for key, value in self.lia_settings.items()])
+        laser_lines = self._format_laser_snapshots()
         readMe = f"""
 ############################################################
 #                    MEASUREMENT README                    #
@@ -741,7 +764,10 @@ class READMEGenerator:
 - Green Beam Characterization: {self.green_characterization}
 - Red Center: {self.red_center}
 - Red Beam Characterization: {self.red_characterization}
-- Green Power: {self.green_power}
+
+### Coherent Controller Snapshot
+
+{laser_lines}
 
 ## Equipment Settings
 
@@ -764,3 +790,33 @@ class READMEGenerator:
         with open(readme_path, 'w') as f:
             f.write(readMe)
         print(f"README generated at {readme_path}")
+
+    def _format_laser_snapshots(self):
+        if not self.laser_snapshots:
+            return "- Laser controller: Unavailable"
+        lines = []
+        fields = (
+            ("expected_model", "Expected Model"),
+            ("detected_model", "Detected Model"),
+            ("port", "Port"),
+            ("connected", "Connected"),
+            ("identity", "Identity"),
+            ("serial_number", "Serial Number"),
+            ("wavelength_nm", "Wavelength (nm)"),
+            ("setpoint_mw", "Power Setpoint (mW)"),
+            ("measured_power_mw", "Measured Power (mW)"),
+            ("emission", "Emission"),
+            ("modulation_source", "Modulation Source"),
+            ("interlock", "Interlock"),
+            ("fault", "Fault"),
+            ("status", "Status"),
+            ("baseplate_temperature", "Baseplate Temperature"),
+            ("error", "Last Error"),
+        )
+        for name in ("red", "green"):
+            snapshot = self.laser_snapshots.get(name, {})
+            lines.append(f"#### {name.title()} Laser")
+            for key, label in fields:
+                value = snapshot.get(key)
+                lines.append(f"- {label}: {'Unavailable' if value is None else value}")
+        return "\n".join(lines)

@@ -60,6 +60,19 @@ The camera tab includes the following computer vision and image-analysis tools:
 
 Camera controls support Daheng camera capture as well as loaded test images, so detection and preview features can be exercised without connected camera hardware.
 
+## Coherent OBIS laser controls
+
+The Laser Automation tab can connect manually to the two USB lasers:
+
+- Red OBIS 660-75FP on `COM5`
+- Green OBIS LS 532-120 on `COM4`
+
+Close Coherent Connection before connecting because it holds the serial ports open. Connecting only reads and validates device state; it does not change emission, power, or modulation mode.
+
+Manual emission temporarily uses internal constant-power mode. For the red laser, the GUI requires the normal external analog mode before manual control and restores that mode after emission is disabled. Laser controls are blocked while a measurement workflow owns the instruments.
+
+Before first hardware use, block the beam paths and verify identity, wavelength, power limits, interlock state, emission state, and modulation mode using Refresh. Physical interlocks and laboratory laser-safety procedures remain authoritative; GUI shutdown is only a best-effort software safeguard.
+
 ## Notes
 
 - Python cache files and local data artifacts are ignored by default.

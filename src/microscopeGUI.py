@@ -1,28 +1,32 @@
 import tkinter as tk
 from tkinter import ttk
 from instrumentManager import InstrumentInitialize
+from laserManager import LaserManager
 from src.gui_tabs import amplifierTab, hexapodTab, automationLaserTab, instrumentsTab, automationHexapodTab, automationManagementTab, rasteringTab, cameraControlTab#, sampleMappingTab
-import os
 
 # import pymeasure.instruments.srs.sr830 as lia
 
 class MicroscopeGUI:
-    instruments = InstrumentInitialize()
     hexapod = None
 
     def __init__(self, manager):
 
         def on_closing():
-            if self.AutomationThread is not None:
-                self.AutomationThread.stop()
-            if self.GraphingThread is not None:
-                self.GraphingThread.stop()
-            window.destroy()
-            os._exit(0)
+            self.laserTabObject.laser_controls.close()
+            try:
+                self.laserTabObject.stop_and_wait(timeout=2.0)
+                laser_errors = self.laser_manager.close()
+                for error in laser_errors:
+                    print(f"Laser shutdown warning: {error}")
+                self.instruments.close()
+            finally:
+                window.destroy()
 
         self.AutomationThread = None
         self.GraphingThread = None
         self.manager = manager
+        self.instruments = InstrumentInitialize()
+        self.laser_manager = LaserManager(workflow_lock=self.instruments.workflow_lock)
 
         # GUI global variables remain the same
         self.laser_gain = None
