@@ -370,7 +370,7 @@ class InstrumentInitialize:
 
         return data
 
-    def automatic_measuring(self, settings, filepath, convergence_check, degree=None, plot_code="Default"):
+    def automatic_measuring(self, settings, filepath, convergence_check, degree=None, plot_code="Default", *, before_sweep=None):
         """Run and persist a standalone sweep while preserving the legacy GUI API."""
         print("Automation Beginning!")
         _freq, _amp, _offset, _time_step, _step_count, spot_distance, _spacing = settings
@@ -403,6 +403,11 @@ class InstrumentInitialize:
             self.automationQueue.put_nowait(current_data.copy())
 
         try:
+            if before_sweep is not None:
+                if should_cancel():
+                    self.automation_status = "cancelled"
+                    return data
+                before_sweep()
             data = self.measure_frequency_sweep(
                 settings,
                 convergence_check=convergence_check,

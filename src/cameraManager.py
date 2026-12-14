@@ -40,6 +40,7 @@ class CameraManager:
         self._capture_fps_window_start = time.perf_counter()
         self._display_fps_window_start = time.perf_counter()
         self._lock = threading.Lock()
+        self._camera_read_lock = threading.Lock()
 
     def connect_camera(self, device_index=1):
         if gxipy is None:
@@ -117,7 +118,8 @@ class CameraManager:
 
     def capture_frame(self):
         if self.camera is not None:
-            frame = self._capture_camera_frame()
+            with self._camera_read_lock:
+                frame = self._capture_camera_frame()
         elif self.test_image is not None:
             frame = self.test_image
         else:
@@ -130,6 +132,17 @@ class CameraManager:
                 self.latest_frame_time = time.perf_counter()
                 self._record_capture_locked()
         return frame
+
+    def capture_rotation_frame(self):
+        with self._camera_read_lock:
+            if self.camera is None:
+                raise RuntimeError("Camera disconnected before rotation screenshot")
+            # Discard the pending live-view frame before acquiring the exposure to save.
+            for _ in range(2):
+                frame = self._capture_camera_frame()
+                if frame is None:
+                    raise RuntimeError(self.error or self.status)
+            return frame
 
     def get_latest_frame(self):
         with self._lock:
@@ -197,15 +210,16 @@ class CameraManager:
 
     def disconnect(self):
         self.stop_capture()
-        try:
-            if self.camera is not None:
-                self.camera.stream_off()
-                self.camera.close_device()
-        except Exception as exc:
-            self.error = str(exc)
-        finally:
-            self.camera = None
-            self.status = "Disconnected"
+        with self._camera_read_lock:
+            try:
+                if self.camera is not None:
+                    self.camera.stream_off()
+                    self.camera.close_device()
+            except Exception as exc:
+                self.error = str(exc)
+            finally:
+                self.camera = None
+                self.status = "Disconnected"
 
     def configure_low_latency(self):
         self.low_latency_notes = []

@@ -59,6 +59,8 @@ class FakeLaser:
             port=self.port,
             expected_model=self.model,
             wavelength_nm=self.wavelength,
+            minimum_power_mw=0.0,
+            maximum_power_mw=self.maximum_power,
             setpoint_mw=self.power,
             emission=self.emission,
             modulation_source=self.mode,
@@ -78,6 +80,32 @@ class LaserManagerTests(unittest.TestCase):
     def test_uses_configured_ports(self):
         self.assertEqual("COM5", self.red.port)
         self.assertEqual("COM4", self.green.port)
+
+    def test_rotation_capture_uses_one_mw_then_restores_measurement_settings(self):
+        self.manager.connect("red")
+        self.manager.connect("green")
+        self.red.emission = "ON"
+        self.green.power = 9.5
+
+        def save_image(path):
+            self.assertEqual("step.png", path)
+            for laser in (self.red, self.green):
+                self.assertEqual(("ON", "CWP", 1.0), (laser.emission, laser.mode, laser.power))
+
+        self.manager.capture_rotation_image(save_image, "step.png")
+        self.assertEqual(("ON", "ANALOG", 5.0), (self.red.emission, self.red.mode, self.red.power))
+        self.assertEqual(("OFF", "CWP", 9.5), (self.green.emission, self.green.mode, self.green.power))
+
+    def test_rotation_image_write_failure_stops_both_lasers(self):
+        self.manager.connect("red")
+        self.manager.connect("green")
+
+        def failed_save(path):
+            raise OSError("Disk full")
+
+        with self.assertRaisesRegex(OSError, "Disk full"):
+            self.manager.capture_rotation_image(failed_save, "step.png")
+        self.assertEqual(("OFF", "OFF"), (self.red.emission, self.green.emission))
 
     def test_red_manual_control_restores_external_analog_mode(self):
         self.manager.connect("red")

@@ -132,6 +132,58 @@ class LaserManager:
             self._release_manual_workflow(name)
             return snapshot
 
+    def capture_rotation_image(self, save_image, path):
+        """Run inside the measurement workflow lock, before the frequency sweep."""
+        with self._lock:
+            previous = {}
+            for name, laser in self.lasers.items():
+                state = laser.snapshot()
+                if not state.connected:
+                    raise ObisError(f"{name.title()} laser is disconnected")
+                self._validate_emission_ready(name, state)
+                if (state.emission not in {"ON", "OFF"}
+                        or state.modulation_source not in CoherentObisLaser.VALID_MODES
+                        or state.setpoint_mw is None):
+                    raise ObisError(f"Cannot read the {name} laser settings for restoration")
+                if (state.minimum_power_mw is None or state.maximum_power_mw is None
+                        or not state.minimum_power_mw <= 1.0 <= state.maximum_power_mw
+                        or not state.minimum_power_mw <= state.setpoint_mw <= state.maximum_power_mw):
+                    raise ObisError(f"{name.title()} laser power limits prevent capture or restoration")
+                previous[name] = state
+
+            try:
+                for laser in self.lasers.values():
+                    laser.set_emission(False)
+                for name, laser in self.lasers.items():
+                    if previous[name].modulation_source != "CWP":
+                        laser.set_modulation_source("CWP")
+                    laser.set_power_mw(1.0)
+                for laser in self.lasers.values():
+                    laser.set_emission(True)
+                save_image(path)
+
+                for laser in self.lasers.values():
+                    laser.set_emission(False)
+                for name, laser in self.lasers.items():
+                    state = previous[name]
+                    laser.set_power_mw(state.setpoint_mw)
+                    if state.modulation_source != "CWP":
+                        laser.set_modulation_source(state.modulation_source)
+                for name, laser in self.lasers.items():
+                    if previous[name].emission == "ON":
+                        self._validate_emission_ready(name, laser.snapshot())
+                        laser.set_emission(True)
+            except Exception as exc:
+                errors = []
+                for name, laser in self.lasers.items():
+                    try:
+                        laser.set_emission(False)
+                    except Exception as stop_error:
+                        errors.append(f"{name}: {stop_error}")
+                if errors:
+                    raise ObisError(f"{exc}. Could not verify emission off for {', '.join(errors)}") from exc
+                raise
+
     def manual_disable(self, name):
         with self._lock:
             self._stop_and_restore(name)
@@ -147,16 +199,17 @@ class LaserManager:
             del self._manual_prior_modes[name]
 
     def close(self):
-        errors = []
-        for name, laser in self.lasers.items():
-            if laser.connected:
-                try:
-                    self._stop_and_restore(name)
-                except Exception as exc:
-                    errors.append(f"{name}: {exc}")
-            laser.disconnect()
-            self._release_manual_workflow(name)
-        return errors
+        with self._lock:
+            errors = []
+            for name, laser in self.lasers.items():
+                if laser.connected:
+                    try:
+                        self._stop_and_restore(name)
+                    except Exception as exc:
+                        errors.append(f"{name}: {exc}")
+                laser.disconnect()
+                self._release_manual_workflow(name)
+            return errors
 
     def _laser(self, name):
         try:

@@ -1,7 +1,7 @@
 import tkinter as tk
 import tkinter.filedialog
 import src.automationManager as automationManager
-from tkinter import ttk
+from tkinter import messagebox, ttk
 from src.measurementTiming import angle_workflow_seconds, format_duration
 
 class AutomationManagerTab:
@@ -27,6 +27,12 @@ class AutomationManagerTab:
         self.measurementEstimate = tk.Label(laser_frame, text="Estimated time: calculating...")
         self.measurementEstimate.grid(row=1, column=0, padx=5, pady=(0, 5), sticky=tk.W)
 
+        self.rotation_screenshots = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            laser_frame, text="Save camera screenshot at every rotation step",
+            variable=self.rotation_screenshots,
+        ).grid(row=2, column=0, padx=5, pady=5, sticky=tk.W)
+
         focusing_frame = ttk.LabelFrame(control_frame, text="Focusing Control")
         focusing_frame.grid(row=0, column=2, columnspan=2, padx=5, pady=5, sticky='nsew')
 
@@ -40,7 +46,26 @@ class AutomationManagerTab:
         self.parent.after(0, self.update_measurement_estimate)
 
     def start_automation(self):
-        self.manager.beginAutomation()
+        screenshots = self.rotation_screenshots.get()
+        if screenshots:
+            if not messagebox.askyesno(
+                "Rotation screenshots",
+                "Take a camera screenshot at every rotation location? Both lasers will "
+                "emit at 1 mW in CW mode for each image, then return to their previous "
+                "settings for measurement.",
+                parent=self.parent,
+            ):
+                return
+            camera = self.main_gui.cameraControlTabObject.camera_manager
+            if camera.camera is None or not all(
+                laser.connected for laser in self.main_gui.laser_manager.lasers.values()
+            ):
+                messagebox.showerror("Rotation screenshots",
+                                     "Connect the camera and both OBIS lasers before starting.",
+                                     parent=self.parent)
+                return
+        writer = self.main_gui.cameraControlTabObject.viewport_image_writer() if screenshots else None
+        self.manager.beginAutomation(save_image=writer)
 
     def update_measurement_estimate(self):
         try:

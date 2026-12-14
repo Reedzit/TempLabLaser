@@ -922,12 +922,7 @@ class CameraControlTab:
         if label is None:
             label = self.image_label
 
-        if self.aruco_enabled.get():
-            frame = self.annotate_aruco_markers(frame)
-        preview_frame = self.resize_for_display(frame, max_size)
-        if preview_frame.ndim == 2:
-            preview_frame = cv2.cvtColor(preview_frame, cv2.COLOR_GRAY2BGR)
-        preview_frame = self.annotate_scale_bar(preview_frame, frame.shape[1])
+        preview_frame = self.render_viewport(frame, max_size, self.aruco_enabled.get())
         rgb_frame = cv2.cvtColor(preview_frame, cv2.COLOR_BGR2RGB)
         image = Image.fromarray(rgb_frame)
         photo = ImageTk.PhotoImage(image)
@@ -935,6 +930,25 @@ class CameraControlTab:
         label.image = photo
         label.source_frame_size = (frame.shape[1], frame.shape[0])
         label.display_frame_size = (preview_frame.shape[1], preview_frame.shape[0])
+
+    def viewport_image_writer(self):
+        size = self.detached_view_size() if self.detached_window is not None else (960, 700)
+        aruco = self.aruco_enabled.get()
+
+        def save_image(path):
+            frame = self.camera_manager.capture_rotation_frame()
+            if not cv2.imwrite(path, self.render_viewport(frame, size, aruco)):
+                raise OSError(f"Could not save rotation screenshot to {path}")
+
+        return save_image
+
+    def render_viewport(self, frame, max_size, aruco):
+        if aruco:
+            frame = self.annotate_aruco_markers(frame)
+        preview_frame = self.resize_for_display(frame, max_size)
+        if preview_frame.ndim == 2:
+            preview_frame = cv2.cvtColor(preview_frame, cv2.COLOR_GRAY2BGR)
+        return self.annotate_scale_bar(preview_frame, frame.shape[1])
 
     def annotate_scale_bar(self, frame, source_width):
         annotated = frame.copy()
