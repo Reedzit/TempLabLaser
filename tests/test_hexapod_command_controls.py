@@ -1,5 +1,6 @@
 import threading
 import unittest
+from unittest.mock import Mock
 from types import SimpleNamespace
 
 import numpy as np
@@ -65,6 +66,17 @@ class FakeValue:
 
 
 class HexapodCommandControlTests(unittest.TestCase):
+    def test_estimates_refresh_during_startup_and_after_tabs_are_created(self):
+        tab = HexapodAutomationTab.__new__(HexapodAutomationTab)
+        tab.main_gui = SimpleNamespace()
+        tab._update_measurement_estimates()
+
+        tab.main_gui.automationTabObject = Mock()
+        tab.main_gui.rasteringTabObject = Mock()
+        tab._update_measurement_estimates()
+        tab.main_gui.automationTabObject.update_measurement_estimate.assert_called_once_with()
+        tab.main_gui.rasteringTabObject.update_measurement_estimate.assert_called_once_with()
+
     def test_main_controls_and_other_tabs_follow_ready_state(self):
         tab = HexapodAutomationTab.__new__(HexapodAutomationTab)
         tab.instruments = SimpleNamespace(workflow_lock=threading.Lock())

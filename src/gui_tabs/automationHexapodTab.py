@@ -315,7 +315,6 @@ class HexapodAutomationTab:
 
     def _update_measurement_estimates(self):
         automation_tab = getattr(self.main_gui, "automationTabObject", None)
-        ready = ready and not self.instruments.workflow_lock.locked()
         raster_tab = getattr(self.main_gui, "rasteringTabObject", None)
         for tab in (automation_tab, raster_tab):
             if tab is not None and hasattr(tab, "update_measurement_estimate"):
