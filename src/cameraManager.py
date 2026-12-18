@@ -11,7 +11,7 @@ except Exception:
 
 
 class CameraManager:
-    """Small wrapper for camera capture with a test-image fallback."""
+    """Capture camera and fallback images reflected across the horizontal axis."""
 
     def __init__(self):
         self.device_manager = None
@@ -86,6 +86,7 @@ class CameraManager:
             self.error = f"Could not read image: {image_path}"
             return False
 
+        image = cv2.flip(image, 0)
         with self._lock:
             self.test_image_path = image_path
             self.test_image = image
@@ -259,6 +260,8 @@ class CameraManager:
                 return None
 
             color_start = time.perf_counter()
+            # Orient the acquired image before color conversion or downstream use.
+            frame = cv2.flip(frame, 0)
             if frame.ndim == 3 and frame.shape[2] == 3:
                 frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
             color_end = time.perf_counter()
