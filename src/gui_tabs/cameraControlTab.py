@@ -984,9 +984,9 @@ class CameraControlTab:
         cv2.line(annotated, (x_start, y), (x_end, y), (0, 0, 0), 4)
         cv2.line(annotated, (x_start, y - 5), (x_start, y + 5), (0, 0, 0), 4)
         cv2.line(annotated, (x_end, y - 5), (x_end, y + 5), (0, 0, 0), 4)
-        cv2.line(annotated, (x_start, y), (x_end, y), (255, 255, 255), 2)
-        cv2.line(annotated, (x_start, y - 5), (x_start, y + 5), (255, 255, 255), 2)
-        cv2.line(annotated, (x_end, y - 5), (x_end, y + 5), (255, 255, 255), 2)
+        cv2.line(annotated, (x_start, y), (x_end, y), (255, 0, 0), 2)
+        cv2.line(annotated, (x_start, y - 5), (x_start, y + 5), (255, 0, 0), 2)
+        cv2.line(annotated, (x_end, y - 5), (x_end, y + 5), (255, 0, 0), 2)
         self.draw_scale_text(annotated, left_text, (x_start, text_y), font, font_scale, thickness)
         self.draw_scale_text(
             annotated,
@@ -1001,7 +1001,7 @@ class CameraControlTab:
     @staticmethod
     def draw_scale_text(frame, text, position, font, font_scale, thickness):
         cv2.putText(frame, text, position, font, font_scale, (0, 0, 0), thickness + 2, cv2.LINE_AA)
-        cv2.putText(frame, text, position, font, font_scale, (255, 255, 255), thickness, cv2.LINE_AA)
+        cv2.putText(frame, text, position, font, font_scale, (255, 0, 0), thickness, cv2.LINE_AA)
 
     @classmethod
     def scale_bar_micron_range(cls, pixel_length):

@@ -78,6 +78,16 @@ class CameraLiveViewOverlayTests(unittest.TestCase):
         self.assertTrue(np.array_equal(frame, original))
         self.assertFalse(np.array_equal(annotated, original))
 
+    def test_scale_bar_and_labels_are_blue(self):
+        tab = CameraControlTab.__new__(CameraControlTab)
+        frame = np.zeros((200, 800, 3), dtype=np.uint8)
+
+        annotated = tab.annotate_scale_bar(frame, source_width=800)
+
+        self.assertEqual([255, 0, 0], annotated[180, 680].tolist())
+        self.assertTrue(np.any(annotated[:175, :, 0] > 0))
+        self.assertFalse(np.any(annotated[:, :, 1:]))
+
 
 if __name__ == "__main__":
     unittest.main()
