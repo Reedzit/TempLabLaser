@@ -36,12 +36,18 @@ class AutomationManager:
         self.parent = parent
         self.main_gui = main_gui
         self.AutomationThread = None
+        self.automationThread = None
         self.running = False
         self.cancel_rotation = threading.Event()
         self.laserGUI = self.main_gui.laserTabObject
         self.hexapodGUI = self.main_gui.hexapodTabObject
 
     def beginAutomation(self, save_image=None):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
+        if any(thread is not None and thread.is_alive() for thread in
+               (getattr(self, 'automationThread', None), getattr(self, 'AutomationThread', None))):
+            return
         if self.running or self.instruments.workflow_lock.locked():
             print("Automation could not start because another workflow is running.")
             return
@@ -77,6 +83,11 @@ class AutomationManager:
             self.AutomationThread.join(timeout=1)
 
     def runFocussingCycle(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
+        if any(thread is not None and thread.is_alive() for thread in
+               (getattr(self, 'automationThread', None), getattr(self, 'AutomationThread', None))):
+            return
         print("Running focussing cycle... Autostopping is NOT supported yet. Please stop the cycle manually.", end='\r')
 
         if not self.hexapod:
@@ -84,13 +95,6 @@ class AutomationManager:
             self.hexapod = self.main_gui.hexapodTabObject.hexapod
             if not self.hexapod:
                 raise RuntimeError("Hexapod is not connected. Please check the connection.")
-
-        if self.AutomationThread and self.AutomationThread.is_alive():
-            print("Automation Thread is in use. Clearing automation thread and starting new one...")
-            self.AutomationThread.join(timeout=1)
-
-            # The conical spiral search will be running on a seperate thread so that it can be shut off
-            # from the GUI whenever it's reach the focussing point.
 
         def conical_spiral_search(num_steps):
             """
@@ -372,7 +376,10 @@ class AutomationManager:
         for i in range(len(hexapod_rotation_stepList)):
             if self.cancel_rotation.is_set():
                 return
-            theta = hexapod_rotation_stepList[i] - hexapod_rotation_stepList[i - 1]
+            theta = (
+                0.0 if i == 0
+                else hexapod_rotation_stepList[i] - hexapod_rotation_stepList[i - 1]
+            )
             rotation_vector = np.array([0, 0, theta])
             move(self.hexapod.rotate, rotation_vector)
             pumpLaser.append(rotate_point(pumpLaser[-1], rotation_vector))

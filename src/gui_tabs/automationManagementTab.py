@@ -46,6 +46,8 @@ class AutomationManagerTab:
         self.parent.after(0, self.update_measurement_estimate)
 
     def start_automation(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         screenshots = self.rotation_screenshots.get()
         if screenshots:
             if not messagebox.askyesno(
@@ -90,4 +92,6 @@ class AutomationManagerTab:
         self.startFocussingButton.configure(state=state)
 
     def runFocussingCycle(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         self.manager.runFocussingCycle()
