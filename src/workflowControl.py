@@ -7,6 +7,8 @@ from tkinter import messagebox
 def manual_command(command):
     @wraps(command)
     def guarded(tab, *args, **kwargs):
+        if getattr(getattr(tab, "main_gui", None), "covariance_mapping_active", False):
+            return
         lock = tab.instruments.workflow_lock
         if not lock.acquire(blocking=False):
             messagebox.showinfo("Instruments in use", "Wait for the current workflow to finish.",

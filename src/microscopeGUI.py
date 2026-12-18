@@ -11,7 +11,7 @@ class MicroscopeGUI:
 
     def __init__(self, manager):
 
-        def on_closing():
+        def finish_closing():
             self.laserTabObject.laser_controls.close()
             try:
                 self.laserTabObject.stop_and_wait(timeout=2.0)
@@ -22,8 +22,16 @@ class MicroscopeGUI:
             finally:
                 window.destroy()
 
+        def on_closing():
+            if self._closing:
+                return
+            self._closing = True
+            self.hexapodTabObject.close_covariance_mapping(finish_closing)
+
         self.AutomationThread = None
         self.GraphingThread = None
+        self._closing = False
+        self.covariance_mapping_active = False
         self.manager = manager
         self.instruments = InstrumentInitialize()
         self.laser_manager = LaserManager(workflow_lock=self.instruments.workflow_lock)
