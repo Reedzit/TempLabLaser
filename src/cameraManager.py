@@ -134,7 +134,9 @@ class CameraManager:
         return frame
 
     def capture_rotation_frame(self):
-        with self._camera_read_lock:
+        if not self._camera_read_lock.acquire(timeout=3.0):
+            raise RuntimeError("Timed out waiting for camera acquisition to become available")
+        try:
             if self.camera is None:
                 raise RuntimeError("Camera disconnected before rotation screenshot")
             # Discard the pending live-view frame before acquiring the exposure to save.
@@ -143,6 +145,8 @@ class CameraManager:
                 if frame is None:
                     raise RuntimeError(self.error or self.status)
             return frame
+        finally:
+            self._camera_read_lock.release()
 
     def get_latest_frame(self):
         with self._lock:
@@ -240,7 +244,7 @@ class CameraManager:
         try:
             total_start = time.perf_counter()
             get_image_start = total_start
-            raw_image = self.camera.data_stream[0].get_image()
+            raw_image = self.camera.data_stream[0].get_image(timeout=1000)
             get_image_end = time.perf_counter()
             if raw_image is None:
                 self.status = "No camera image received"

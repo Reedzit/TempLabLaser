@@ -26,6 +26,20 @@ class CameraLiveViewOverlayTests(unittest.TestCase):
         self.assertAlmostEqual(3.4, result["distance_microns"][1])
         self.assertIs(result, tab.last_detection)
 
+    def test_fresh_measurement_vision_does_not_analyze_cached_frame(self):
+        tab = CameraControlTab.__new__(CameraControlTab)
+        tab.camera_manager = Mock()
+        frame = np.zeros((20, 20, 3), dtype=np.uint8)
+        tab.camera_manager.capture_rotation_frame.return_value = frame
+        tab.contour_selection = Mock(get=Mock(return_value=0))
+        tab.s_min = Mock(get=Mock(return_value=50))
+        tab.v_min = Mock(get=Mock(return_value=50))
+        with patch("src.gui_tabs.cameraControlTab.detect_red_green_lasers", return_value={}) as detect:
+            tab.collect_measurement_vision(fresh_frame=True)
+        self.assertIs(frame, detect.call_args.args[0])
+        tab.camera_manager.capture_rotation_frame.assert_called_once_with()
+        tab.camera_manager.get_latest_frame.assert_not_called()
+
     def test_cursor_coordinates_map_to_original_frame_with_letterboxing(self):
         coordinates = CameraControlTab.map_cursor_to_source(
             250,

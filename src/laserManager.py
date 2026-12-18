@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 import threading
+import time
 
 from src.coherentObisLaser import CoherentObisLaser, ObisError
 
@@ -122,7 +123,16 @@ class LaserManager:
 
     def capture_rotation_image(self, save_image, path):
         """Run inside the measurement workflow lock, before the frequency sweep."""
-        with self._lock:
+        with self.low_power_illumination(workflow_reserved=True):
+            save_image(path)
+
+    @contextmanager
+    def low_power_illumination(self, workflow_reserved=False):
+        """Temporarily illuminate with both lasers at 1.5 mW in constant-power mode.
+
+        Only callers already owning the workflow reservation may pass True.
+        """
+        with self._lock if workflow_reserved else self._manual_command():
             previous = {}
             for name, laser in self.lasers.items():
                 state = laser.snapshot()
@@ -134,7 +144,7 @@ class LaserManager:
                         or state.setpoint_mw is None):
                     raise ObisError(f"Cannot read the {name} laser settings for restoration")
                 if (state.minimum_power_mw is None or state.maximum_power_mw is None
-                        or not state.minimum_power_mw <= 1.0 <= state.maximum_power_mw
+                        or not state.minimum_power_mw <= 1.5 <= state.maximum_power_mw
                         or not state.minimum_power_mw <= state.setpoint_mw <= state.maximum_power_mw):
                     raise ObisError(f"{name.title()} laser power limits prevent capture or restoration")
                 previous[name] = state
@@ -145,10 +155,27 @@ class LaserManager:
                 for name, laser in self.lasers.items():
                     if previous[name].modulation_source != "CWP":
                         laser.set_modulation_source("CWP")
-                    laser.set_power_mw(1.0)
+                    laser.set_power_mw(1.5)
                 for laser in self.lasers.values():
                     laser.set_emission(True)
-                save_image(path)
+                deadline = time.monotonic() + 30.0
+                while True:
+                    waiting = []
+                    for name, laser in self.lasers.items():
+                        state = laser.snapshot()
+                        self._validate_emission_ready(name, state)
+                        # Allow +/- 1 mW of measured output error at the 1.5 mW setpoint.
+                        if (state.emission != "ON" or state.measured_power_mw is None
+                                or not 0.5 <= state.measured_power_mw <= 2.5):
+                            waiting.append(f"{name} ({state.measured_power_mw!r} mW, {state.emission})")
+                    if not waiting:
+                        break
+                    if time.monotonic() >= deadline:
+                        raise ObisError(
+                            f"Timed out waiting for 1.5 mW laser emission (0.5-2.5 mW): {', '.join(waiting)}"
+                        )
+                    time.sleep(0.1)
+                yield
 
                 for laser in self.lasers.values():
                     laser.set_emission(False)

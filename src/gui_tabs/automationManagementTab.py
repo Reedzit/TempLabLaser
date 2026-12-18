@@ -32,6 +32,9 @@ class AutomationManagerTab:
             laser_frame, text="Save camera screenshot at every rotation step",
             variable=self.rotation_screenshots,
         ).grid(row=2, column=0, padx=5, pady=5, sticky=tk.W)
+        ttk.Label(
+            laser_frame, text="README characterization temporarily enables both beams at 1.5 mW CW.",
+        ).grid(row=3, column=0, padx=5, pady=5, sticky=tk.W)
 
         focusing_frame = ttk.LabelFrame(control_frame, text="Focusing Control")
         focusing_frame.grid(row=0, column=2, columnspan=2, padx=5, pady=5, sticky='nsew')
@@ -51,7 +54,7 @@ class AutomationManagerTab:
             if not messagebox.askyesno(
                 "Rotation screenshots",
                 "Take a camera screenshot at every rotation location? Both lasers will "
-                "emit at 1 mW in CW mode for each image, then return to their previous "
+                "emit at 1.5 mW in CW mode for each image, then return to their previous "
                 "settings for measurement.",
                 parent=self.parent,
             ):

@@ -39,13 +39,13 @@ class MicroscopeGUI:
         window.geometry("1000x1000")
         window.title("Microscope GUI")
 
-        # Create centered container frame with fixed size
+        # Create a container that fills the window
         main_container = ttk.Frame(window)
-        main_container.pack(expand=True)  # This centers the frame without making it expand
+        main_container.pack(fill="both", expand=True)
 
-        # Create notebook with fixed size
+        # Let the notebook fill the container
         notebook = ttk.Notebook(main_container, width=1000, height=1000)
-        notebook.pack(padx=20, pady=20)
+        notebook.pack(fill="both", expand=True, padx=20, pady=20)
 
         # Create frames for each tab
         laserAutomationFrame = ttk.Frame(notebook)

@@ -1,6 +1,8 @@
 import os
 import tempfile
 import unittest
+from contextlib import contextmanager
+from unittest.mock import Mock
 
 from src.gui_tabs.automationLaserTab import READMEGenerator
 
@@ -14,7 +16,7 @@ class FakeVariable:
 
 
 class FakeCameraTab:
-    def collect_measurement_vision(self):
+    def collect_measurement_vision(self, fresh_frame=False):
         return {
             "red": {
                 "found": True,
@@ -36,12 +38,12 @@ class FakeCameraTab:
 
 
 class MissingFrameCameraTab:
-    def collect_measurement_vision(self):
+    def collect_measurement_vision(self, fresh_frame=False):
         return None
 
 
 class FailingCameraTab:
-    def collect_measurement_vision(self):
+    def collect_measurement_vision(self, fresh_frame=False):
         raise RuntimeError("camera analysis failed")
 
 
@@ -50,8 +52,19 @@ class FakeInstruments:
 
 
 class FakeLaserManager:
+    def __init__(self):
+        self.illuminating = False
+
+    @contextmanager
+    def low_power_illumination(self, workflow_reserved=False):
+        self.illuminating = True
+        try:
+            yield
+        finally:
+            self.illuminating = False
+
     def snapshots(self):
-        return {
+        snapshots = {
             "red": {
                 "expected_model": "OBIS 660-75FP",
                 "port": "COM5",
@@ -77,6 +90,11 @@ class FakeLaserManager:
                 "identity": "Unavailable",
             },
         }
+        if self.illuminating:
+            for name, measured_power in (("red", 1.45), ("green", 1.55)):
+                snapshots[name].update(setpoint_mw=1.5, measured_power_mw=measured_power,
+                                       emission="ON", modulation_source="CWP")
+        return snapshots
 
 
 class MeasurementReadmeComputerVisionTests(unittest.TestCase):
@@ -122,6 +140,56 @@ class MeasurementReadmeComputerVisionTests(unittest.TestCase):
         self.assertIn("Expected Model: OBIS 660-75FP", contents)
         self.assertIn("Modulation Source: ANALOG", contents)
         self.assertIn("#### Green Laser", contents)
+        self.assertIn("both lasers set to 1.5 mW (CWP)", contents)
+        self.assertIn("### Beam Characterization Power", contents)
+        self.assertIn("Red Laser Power Setpoint (mW): 1.5", contents)
+        self.assertIn("Red Laser Measured Power (mW): 1.45", contents)
+        self.assertIn("Green Laser Power Setpoint (mW): 1.5", contents)
+        self.assertIn("Green Laser Measured Power (mW): 1.55", contents)
+        self.assertIn("Collected after restoring measurement settings.", contents)
+        self.assertIn("- Power Setpoint (mW): 10.0", contents)
+        self.assertIn("- Measured Power (mW): 9.8", contents)
+
+    def test_characterization_uses_fresh_frame_inside_low_power_transaction(self):
+        for reserved in (False, True):
+            with self.subTest(workflow_reserved=reserved):
+                laser_tab = self.build_laser_tab("unused")
+                events = []
+
+                @contextmanager
+                def illumination(workflow_reserved=False):
+                    self.assertEqual(reserved, workflow_reserved)
+                    events.append("1.5 mW ready")
+                    yield
+                    events.append("restored")
+
+                def analyze(fresh_frame=False):
+                    self.assertTrue(fresh_frame)
+                    events.append("fresh acquisition and analysis")
+                    return FakeCameraTab().collect_measurement_vision()
+
+                laser_tab.main_gui.laser_manager.low_power_illumination = illumination
+                laser_tab.main_gui.cameraControlTabObject.collect_measurement_vision = analyze
+                READMEGenerator().update_info(laser_tab, workflow_reserved=reserved)
+                self.assertEqual(
+                    ["1.5 mW ready", "fresh acquisition and analysis", "restored"], events)
+
+    def test_failed_low_power_preparation_never_analyzes_cached_frame(self):
+        laser_tab = self.build_laser_tab("unused")
+        generator = READMEGenerator()
+        generator._collect_computer_vision(laser_tab)
+        camera = Mock()
+        laser_tab.main_gui.cameraControlTabObject = camera
+        laser_tab.main_gui.laser_manager.low_power_illumination = Mock(
+            side_effect=RuntimeError("Cannot set 1.5 mW"))
+
+        with self.assertRaisesRegex(RuntimeError, "README beam characterization failed: Cannot set 1.5 mW"):
+            generator._collect_computer_vision(laser_tab)
+
+        camera.collect_measurement_vision.assert_not_called()
+        self.assertIn("Cannot set 1.5 mW", generator.computer_vision_status)
+        self.assertEqual("NA", generator.red_characterization)
+        self.assertEqual({}, generator.characterization_laser_snapshots)
 
     def test_missing_camera_frame_is_reported(self):
         laser_tab = self.build_laser_tab("unused")
@@ -182,11 +250,16 @@ class MeasurementReadmeComputerVisionTests(unittest.TestCase):
                 self.assertNotEqual("NA", generator.red_center)
 
                 laser_tab.main_gui.cameraControlTabObject = camera_tab
-                generator._collect_computer_vision(laser_tab)
+                if isinstance(camera_tab, FailingCameraTab):
+                    with self.assertRaisesRegex(RuntimeError, "README beam characterization failed"):
+                        generator._collect_computer_vision(laser_tab)
+                else:
+                    generator._collect_computer_vision(laser_tab)
 
                 self.assertIn(expected_status, generator.computer_vision_status)
                 for field in vision_fields:
                     self.assertEqual("NA", getattr(generator, field))
+                self.assertEqual({}, generator.characterization_laser_snapshots)
 
 
 if __name__ == "__main__":

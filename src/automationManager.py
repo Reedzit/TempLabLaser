@@ -53,8 +53,25 @@ class AutomationManager:
                 self.runAutomationCycle(False, save_image=save_image)
             except Exception as exc:
                 self.instruments.automation_status = f"error: {exc}"
+                message = str(exc)
+                if getattr(self.main_gui, "laser_manager", None) is not None:
+                    diagnostics = []
+                    for name, laser in self.main_gui.laser_manager.lasers.items():
+                        try:
+                            state = laser.snapshot()
+                            diagnostics.append(
+                                f"{name.title()} laser ({state.port}):\n"
+                                f"  Fault: {state.fault}\n"
+                                f"  Controller fault: {state.controller_fault}\n"
+                                f"  Status: {state.status}\n"
+                                f"  Controller status: {state.controller_status}\n"
+                                f"  Communication error: {state.error or 'None'}"
+                            )
+                        except Exception as diagnostic_error:
+                            diagnostics.append(f"{name.title()} laser: {diagnostic_error}")
+                    message += "\n\nLaser diagnostics:\n" + "\n\n".join(diagnostics)
                 self.parent.parent.after(0, partial(messagebox.showerror, "Rotation stopped",
-                                                    str(exc), parent=self.parent.parent))
+                                                    message, parent=self.parent.parent))
             finally:
                 if self.cancel_rotation.is_set():
                     self.instruments.automation_status = "cancelled"
@@ -217,7 +234,7 @@ class AutomationManager:
 
     def runAutomationCycle(self, DEBUG_MODE=False, save_image=None):
         # First we need to load in the laser settings from begin automation
-        self.laserGUI.begin_automation()  # This will load in the laser settings and check if the laser is connected        # We also need to make sure that the hexapod is connected
+        self.laserGUI.begin_automation(workflow_reserved=True)  # Load laser settings under the rotation reservation.
         if not self.hexapod:
             # If the hexapod is not passed in, we will try to get it from the main GUI
             self.hexapod = self.main_gui.hexapodTabObject.hexapod
@@ -362,19 +379,20 @@ class AutomationManager:
             if not self.hexapod.ready_for_commands:
                 raise RuntimeError("Hexapod did not confirm the rotation location")
 
-        hexapod_rotation_stepList = np.linspace(0, AUTOMATION_ROTATION_ANGLE, AUTOMATION_STEPS)
-        # Offset the rotation by half the total distance so that we can keep moving in 1 direction the whole time
-        move(self.hexapod.rotate, np.array([0, 0, -AUTOMATION_ROTATION_ANGLE / 2]))
-        pumpLaser.append(rotate_point(pumpLaser[-1], np.array(
-            [0, 0, -AUTOMATION_ROTATION_ANGLE / 2])))  # this is so that we can keep track of the laser position
+        hexapod_rotation_stepList = (
+            np.linspace(-AUTOMATION_ROTATION_ANGLE / 2, AUTOMATION_ROTATION_ANGLE / 2, AUTOMATION_STEPS)
+            if AUTOMATION_STEPS > 1 else np.array([0.0])
+        )
+        current_angle = 0.0
 
         # Everything below here should be the main loop
         for i in range(len(hexapod_rotation_stepList)):
             if self.cancel_rotation.is_set():
                 return
-            theta = hexapod_rotation_stepList[i] - hexapod_rotation_stepList[i - 1]
+            theta = hexapod_rotation_stepList[i] - current_angle
             rotation_vector = np.array([0, 0, theta])
             move(self.hexapod.rotate, rotation_vector)
+            current_angle = hexapod_rotation_stepList[i]
             pumpLaser.append(rotate_point(pumpLaser[-1], rotation_vector))
 
             adjustment_vector = pumpLaser[-2] - pumpLaser[-1]
@@ -383,16 +401,23 @@ class AutomationManager:
 
             if not DEBUG_MODE:
                 degree = hexapod_rotation_stepList[i]
+                step_path = os.path.join(filepath, f"step_{i + 1:03d}_{degree:g}_degrees")
+                os.makedirs(step_path, exist_ok=True)
+                self.instruments.automation_status = f"preparing README at {degree:g} degrees"
+                print(f"Step {i + 1}: characterizing beams at 1.5 mW before measurement...", flush=True)
+                self.laserGUI.generate_readme_automated(
+                    step_path, rotation_degree=degree, workflow_reserved=True)
+                print(f"Step {i + 1}: README ready; starting frequency sweep.", flush=True)
                 before_sweep = None
                 if save_image is not None:
-                    image_path = os.path.join(filepath, f"step_{i + 1:03d}_{degree:g}_degrees.png")
+                    image_path = os.path.join(step_path, f"step_{i + 1:03d}_{degree:g}_degrees.png")
                     before_sweep = partial(self.main_gui.laser_manager.capture_rotation_image,
                                            save_image, image_path)
 
                 if self.cancel_rotation.is_set():
                     return
                 self.instruments.measure_reserved(
-                    laserSettings, filepath, convergence_check, degree, before_sweep=before_sweep,
+                    laserSettings, step_path, convergence_check, degree, before_sweep=before_sweep,
                     cancel_event=self.cancel_rotation,
                 )
                 if self.instruments.automation_status != "completed":
@@ -407,8 +432,8 @@ class AutomationManager:
         #cleanUpFiles(collection_settings)
 
         # Reset Rotation and transformation
-        move(self.hexapod.rotate, [0, 0, -AUTOMATION_ROTATION_ANGLE / 2])
-        pumpLaser.append(rotate_point(pumpLaser[-1], np.array([0, 0, -AUTOMATION_ROTATION_ANGLE / 2])))
+        move(self.hexapod.rotate, [0, 0, -current_angle])
+        pumpLaser.append(rotate_point(pumpLaser[-1], np.array([0, 0, -current_angle])))
 
         vector_for_reset = hexapodCenter[0] - hexapodCenter[-1]
         move(self.hexapod.translate, vector_for_reset, False)

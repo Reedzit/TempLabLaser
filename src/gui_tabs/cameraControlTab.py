@@ -347,8 +347,9 @@ class CameraControlTab:
             self.display_frame(result["annotated_image"])
         self.write_results(self.format_detection_results(result))
 
-    def collect_measurement_vision(self):
-        frame = self.camera_manager.get_latest_frame()
+    def collect_measurement_vision(self, fresh_frame=False):
+        frame = (self.camera_manager.capture_rotation_frame() if fresh_frame
+                 else self.camera_manager.get_latest_frame())
         if frame is None:
             return None
 

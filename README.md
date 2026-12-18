@@ -47,6 +47,24 @@ python -m pip install .
 
 Each measurement run writes its data into a dedicated folder and generates a measurement README alongside the collected files.
 
+Rotation measurements are grouped by position, then by rotation step:
+
+```text
+<measurement folder>/
+  README.md
+  x_<x>_y_<y>/
+    step_001_0_degrees/
+      README.md
+      0.0_degrees.csv
+      step_001_0_degrees.png
+    step_002_10_degrees/
+      README.md
+      10.0_degrees.csv
+      step_002_10_degrees.png
+```
+
+Each step's README records its sweep angle and freshly collected measurement metadata. The angle uses the sweep's existing convention, starting at zero. PNG files are saved only when rotation screenshots are enabled. Step numbers keep separate measurements distinct even when their angle labels round to the same value.
+
 ## Computer vision
 
 The camera tab includes the following computer vision and image-analysis tools:

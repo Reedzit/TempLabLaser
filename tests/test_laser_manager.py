@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 from src.coherentObisLaser import CoherentObisLaser, ObisError, ObisSnapshot
@@ -62,6 +63,7 @@ class FakeLaser:
             minimum_power_mw=0.0,
             maximum_power_mw=self.maximum_power,
             setpoint_mw=self.power,
+            measured_power_mw=self.power if self.emission == "ON" else 0.0,
             emission=self.emission,
             modulation_source=self.mode,
             fault=self.fault,
@@ -117,7 +119,7 @@ class LaserManagerTests(unittest.TestCase):
         self.assertEqual("COM5", self.red.port)
         self.assertEqual("COM4", self.green.port)
 
-    def test_rotation_capture_uses_one_mw_then_restores_measurement_settings(self):
+    def test_rotation_capture_uses_one_point_five_mw_then_restores_measurement_settings(self):
         self.manager.connect("red")
         self.manager.connect("green")
         self.red.emission = "ON"
@@ -126,7 +128,7 @@ class LaserManagerTests(unittest.TestCase):
         def save_image(path):
             self.assertEqual("step.png", path)
             for laser in (self.red, self.green):
-                self.assertEqual(("ON", "CWP", 1.0), (laser.emission, laser.mode, laser.power))
+                self.assertEqual(("ON", "CWP", 1.5), (laser.emission, laser.mode, laser.power))
 
         self.manager.capture_rotation_image(save_image, "step.png")
         self.assertEqual(("ON", "ANALOG", 5.0), (self.red.emission, self.red.mode, self.red.power))
@@ -142,6 +144,131 @@ class LaserManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(OSError, "Disk full"):
             self.manager.capture_rotation_image(failed_save, "step.png")
         self.assertEqual(("OFF", "OFF"), (self.red.emission, self.green.emission))
+
+    def test_readme_illumination_reserves_workflow_and_restores_settings(self):
+        self.manager.connect("red")
+        self.manager.connect("green")
+        with self.manager.low_power_illumination():
+            self.assertTrue(self.manager._workflow_lock.locked())
+            for laser in (self.red, self.green):
+                self.assertEqual(("ON", "CWP", 1.5), (laser.emission, laser.mode, laser.power))
+        self.assertFalse(self.manager._workflow_lock.locked())
+        self.assertEqual(("OFF", "ANALOG", 5.0), (self.red.emission, self.red.mode, self.red.power))
+
+    def test_readme_illumination_rejects_busy_workflow(self):
+        with self.manager._workflow_lock:
+            with self.assertRaisesRegex(ObisError, "another workflow"):
+                with self.manager.low_power_illumination():
+                    self.fail("Must not characterize during another workflow")
+
+    def test_low_power_illumination_waits_for_high_output_to_drop(self):
+        self.manager.connect("red")
+        self.manager.connect("green")
+        snapshot = self.green.snapshot
+        reads = 0
+
+        def decaying_output():
+            nonlocal reads
+            state = snapshot()
+            if state.emission == "ON":
+                reads += 1
+                if reads == 1:
+                    return replace(state, measured_power_mw=10.0)
+            return state
+
+        with patch.object(self.green, "snapshot", side_effect=decaying_output), patch(
+            "src.laserManager.time.sleep"
+        ) as sleep:
+            with self.manager.low_power_illumination():
+                self.assertEqual(2, reads)
+            sleep.assert_called_once_with(0.1)
+
+    def test_low_power_illumination_accepts_1_5_mw_minimum_and_1_55_mw_readback(self):
+        self.manager.connect("red")
+        self.manager.connect("green")
+        snapshot = self.green.snapshot
+
+        def minimum_power_output():
+            state = snapshot()
+            return replace(state, minimum_power_mw=1.5,
+                           measured_power_mw=1.55 if state.emission == "ON" else 0.0)
+
+        with patch.object(self.green, "snapshot", side_effect=minimum_power_output), patch(
+            "src.laserManager.time.sleep"
+        ) as sleep:
+            with self.manager.low_power_illumination():
+                self.assertEqual(1.5, self.green.power)
+                self.assertEqual(1.5, self.red.power)
+            sleep.assert_not_called()
+        self.assertEqual(5.0, self.green.power)
+        self.assertEqual("OFF", self.green.emission)
+
+    def test_rotation_capture_waits_for_both_lasers_to_emit(self):
+        self.manager.connect("red")
+        self.manager.connect("green")
+        events = []
+        snapshot = self.green.snapshot
+        reads = 0
+
+        def delayed_output():
+            nonlocal reads
+            state = snapshot()
+            if state.emission == "ON":
+                reads += 1
+                events.append(f"output check {reads}")
+                if reads == 1:
+                    return replace(state, measured_power_mw=0.0)
+            return state
+
+        with patch.object(self.green, "snapshot", side_effect=delayed_output), patch(
+            "src.laserManager.time.sleep", side_effect=lambda _: events.append("wait")
+        ):
+            self.manager.capture_rotation_image(lambda _: events.append("capture"), "step.png")
+
+        self.assertEqual(["output check 1", "wait", "output check 2", "capture"], events)
+
+    def test_rotation_capture_emission_timeout_skips_image_and_stops_lasers(self):
+        self.manager.connect("red")
+        self.manager.connect("green")
+        snapshot = self.green.snapshot
+        captures = []
+
+        with patch.object(
+            self.green, "snapshot",
+            side_effect=lambda: replace(snapshot(), measured_power_mw=0.0),
+        ), patch("src.laserManager.time.monotonic", side_effect=[0.0, 30.0]):
+            with self.assertRaisesRegex(ObisError, "Timed out.*green"):
+                self.manager.capture_rotation_image(captures.append, "step.png")
+
+        self.assertEqual([], captures)
+        self.assertEqual(("OFF", "OFF"), (self.red.emission, self.green.emission))
+
+    def test_low_power_readiness_accepts_inclusive_one_mw_error(self):
+        self.manager.connect("red")
+        self.manager.connect("green")
+        snapshot = self.green.snapshot
+        for power in (0.5, 1.0, 2.0, 2.5):
+            with self.subTest(measured_power_mw=power), patch.object(
+                self.green, "snapshot",
+                side_effect=lambda: replace(snapshot(), measured_power_mw=power),
+            ), patch("src.laserManager.time.sleep") as sleep:
+                with self.manager.low_power_illumination():
+                    self.assertEqual(1.5, self.green.power)
+                sleep.assert_not_called()
+
+    def test_low_power_readiness_rejects_output_outside_one_mw_error(self):
+        self.manager.connect("red")
+        self.manager.connect("green")
+        snapshot = self.green.snapshot
+        for power in (0.49, 2.51):
+            with self.subTest(measured_power_mw=power), patch.object(
+                self.green, "snapshot",
+                side_effect=lambda: replace(snapshot(), measured_power_mw=power),
+            ), patch("src.laserManager.time.monotonic", side_effect=[0.0, 30.0]):
+                with self.assertRaisesRegex(ObisError, "0.5-2.5 mW"):
+                    with self.manager.low_power_illumination():
+                        self.fail("Must not characterize outside the permitted power range")
+                self.assertEqual(("OFF", "OFF"), (self.red.emission, self.green.emission))
 
     def test_red_manual_control_restores_external_analog_mode(self):
         self.manager.connect("red")

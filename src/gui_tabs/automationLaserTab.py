@@ -185,7 +185,7 @@ class AutomationTab:
         self.sample_selector = tk.OptionMenu(output_frame, self.sample_selector_var, *sample_options)
         self.sample_selector.grid(row=2, column=3, padx=10, pady=10)
         
-        self.generate_readme_button = tk.Button(output_frame, text="Generate README", command=self.generate_readme)
+        self.generate_readme_button = tk.Button(output_frame, text="Generate README (1.5 mW beams)", command=self.generate_readme)
         self.generate_readme_button.grid(row=3, column=1, padx=10, pady=10)
 
         self.automationGraph = tk.Label(output_frame)
@@ -208,10 +208,11 @@ class AutomationTab:
         readme_generator = READMEGenerator()
         readme_generator.extra_info_pop_up(self)
 
-    def generate_readme_automated(self, file_location):
+    def generate_readme_automated(self, file_location, rotation_degree=None, workflow_reserved=False):
         readme_generator = READMEGenerator()
-        readme_generator.update_info(self, operator=os.environ.get("USERNAME", "Automated Operator"), photodiode_gain="10")
-        readme_generator.generate_readme(file_location)
+        readme_generator.update_info(self, operator=os.environ.get("USERNAME", "Automated Operator"),
+                                     photodiode_gain="10", workflow_reserved=workflow_reserved)
+        readme_generator.generate_readme(file_location, rotation_degree=rotation_degree)
 
     def collect_measurement_settings(self):
         """Snapshot and validate the frequency-sweep settings from the GUI."""
@@ -268,7 +269,7 @@ class AutomationTab:
         except (TypeError, ValueError, tk.TclError):
             self.measurementEstimate.configure(text="Estimated sweep time: enter valid settings")
 
-    def begin_automation(self, begin = False):
+    def begin_automation(self, begin = False, workflow_reserved=False):
         automation_tab = getattr(self.main_gui, "automationTabObject", None)
         automation_manager = getattr(automation_tab, "manager", None)
         rotation_running = bool(automation_manager and getattr(automation_manager, "running", False))
@@ -319,8 +320,9 @@ class AutomationTab:
         self.automationTxtBx.insert('1.0', f"Time Step: {timeStep}s\n")
         self.automationTxtBx.insert('1.0', f"Step Count: {stepCount}\n")
 
-        # Write measurement metadata immediately so it lives with the data folder.
-        self.generate_readme_automated(filepath)
+        # Rotation writes metadata at each actual measurement position instead.
+        if not workflow_reserved:
+            self.generate_readme_automated(filepath)
         
         if begin == True:
             self.measurement_thread = threading.Thread(
@@ -530,6 +532,7 @@ class READMEGenerator:
         self.beam_distance = "NA"
         self.computer_vision_status = "Not collected"
         self.laser_snapshots = {}
+        self.characterization_laser_snapshots = {}
         self.lowest_freq = "NA"
         self.highest_freq = "NA"
         self.freq_mode = "NA"
@@ -635,7 +638,7 @@ class READMEGenerator:
             self.generate_readme(parent.fileStorageLocation.get())
         build_UI(self)
         
-    def update_info(self, parent, operator=None, photodiode_gain=None):
+    def update_info(self, parent, operator=None, photodiode_gain=None, workflow_reserved=False):
         laser_gui = parent
         if operator is not None:
             self.operator = str(operator)
@@ -662,7 +665,7 @@ class READMEGenerator:
                 self.rotation_direction = "Clockwise (negative Rz; viewed from +Z toward the origin)"
             else:
                 self.rotation_direction = "No rotation (zero-degree sweep)"
-        self._collect_computer_vision(laser_gui)
+        self._collect_computer_vision(laser_gui, workflow_reserved=workflow_reserved)
         laser_manager = getattr(laser_gui.main_gui, "laser_manager", None)
         self.laser_snapshots = laser_manager.snapshots() if laser_manager is not None else {}
         self.lowest_freq = laser_gui.freqInitialInput.get()
@@ -682,7 +685,8 @@ class READMEGenerator:
             self.lia_sensitivity = "Unavailable"
         self.save_path = laser_gui.fileStorageLocation.get()
 
-    def _collect_computer_vision(self, laser_gui):
+    def _collect_computer_vision(self, laser_gui, workflow_reserved=False):
+        self.characterization_laser_snapshots = {}
         self.green_center = "NA"
         self.red_center = "NA"
         self.green_characterization = "NA"
@@ -696,16 +700,24 @@ class READMEGenerator:
             return
 
         try:
-            result = camera_tab.collect_measurement_vision()
+            laser_manager = getattr(main_gui, "laser_manager", None)
+            if laser_manager is None:
+                raise RuntimeError("Laser controller is unavailable for 1.5 mW characterization")
+            with laser_manager.low_power_illumination(workflow_reserved=workflow_reserved):
+                result = camera_tab.collect_measurement_vision(fresh_frame=True)
+                if result is not None:
+                    self.characterization_laser_snapshots = laser_manager.snapshots()
         except Exception as exc:
             self.computer_vision_status = f"Analysis failed: {exc}"
-            return
+            # Illumination failures may leave both lasers safely OFF. Never sweep
+            # after such a failure, particularly when waiting for convergence.
+            raise RuntimeError(f"README beam characterization failed: {exc}") from exc
 
         if result is None:
             self.computer_vision_status = "Unavailable: no camera frame has been captured"
             return
 
-        self.computer_vision_status = "Latest camera frame analyzed during README generation"
+        self.computer_vision_status = "Fresh camera frame analyzed with both lasers set to 1.5 mW (CWP)"
         self.red_center, self.red_characterization = self._format_beam_detection(result.get("red"))
         self.green_center, self.green_characterization = self._format_beam_detection(result.get("green"))
 
@@ -752,15 +764,28 @@ class READMEGenerator:
             ),
         )
 
-    def generate_readme(self, file_location):
+    def generate_readme(self, file_location, rotation_degree=None):
         print("Collecting information for README...")
         print("Generating README...")
         lia_lines = "\n".join([f"{key}: {value}" for key, value in self.lia_settings.items()])
         laser_lines = self._format_laser_snapshots()
+        characterization_lines = []
+        for name in ("red", "green"):
+            state = self.characterization_laser_snapshots.get(name, {})
+            for key, label in (("setpoint_mw", "Power Setpoint"),
+                               ("measured_power_mw", "Measured Power")):
+                value = state.get(key)
+                characterization_lines.append(
+                    f"- {name.title()} Laser {label} (mW): "
+                    f"{'Unavailable' if value is None else value}"
+                )
+        characterization_lines = "\n".join(characterization_lines)
         rotation_line = (
             f"\n- Rotation Direction: {self.rotation_direction}"
             if self.rotation_direction is not None else ""
         )
+        if rotation_degree is not None:
+            rotation_line += f"\n- Rotation Sweep Angle: {rotation_degree:g} deg"
         readMe = f"""
 ############################################################
 #                    MEASUREMENT README                    #
@@ -789,7 +814,15 @@ class READMEGenerator:
 - Red Center: {self.red_center}
 - Red Beam Characterization: {self.red_characterization}
 
+### Beam Characterization Power
+
+Controller readbacks collected at low power after image acquisition, before restoring measurement settings.
+
+{characterization_lines}
+
 ### Coherent Controller Snapshot
+
+Collected after restoring measurement settings.
 
 {laser_lines}
 
