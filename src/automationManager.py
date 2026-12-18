@@ -372,7 +372,10 @@ class AutomationManager:
         for i in range(len(hexapod_rotation_stepList)):
             if self.cancel_rotation.is_set():
                 return
-            theta = hexapod_rotation_stepList[i] - hexapod_rotation_stepList[i - 1]
+            theta = (
+                0.0 if i == 0
+                else hexapod_rotation_stepList[i] - hexapod_rotation_stepList[i - 1]
+            )
             rotation_vector = np.array([0, 0, theta])
             move(self.hexapod.rotate, rotation_vector)
             pumpLaser.append(rotate_point(pumpLaser[-1], rotation_vector))
