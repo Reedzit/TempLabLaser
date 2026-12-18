@@ -522,6 +522,7 @@ class READMEGenerator:
         self.sample_notes = "NA"
         self.beam_offset = "NA"
         self.beam_angle = "NA"
+        self.rotation_direction = None
         self.green_center = "NA"
         self.red_center = "NA"
         self.green_characterization = "NA"
@@ -650,6 +651,17 @@ class READMEGenerator:
             self.sample_notes = sample_info["Details"].values[0]
         self.beam_offset = laser_gui.distanceInput.get()
         self.beam_angle = laser_gui.angleInput.get()
+        self.rotation_direction = None
+        automation_tab = getattr(laser_gui.main_gui, "automationTabObject", None)
+        manager = getattr(automation_tab, "manager", None)
+        if manager is not None and manager.running:
+            sweep_angle = float(laser_gui.main_gui.hexapodTabObject.degreesSweepInput.get())
+            if sweep_angle > 0:
+                self.rotation_direction = "Counterclockwise (positive Rz; viewed from +Z toward the origin)"
+            elif sweep_angle < 0:
+                self.rotation_direction = "Clockwise (negative Rz; viewed from +Z toward the origin)"
+            else:
+                self.rotation_direction = "No rotation (zero-degree sweep)"
         self._collect_computer_vision(laser_gui)
         laser_manager = getattr(laser_gui.main_gui, "laser_manager", None)
         self.laser_snapshots = laser_manager.snapshots() if laser_manager is not None else {}
@@ -745,6 +757,10 @@ class READMEGenerator:
         print("Generating README...")
         lia_lines = "\n".join([f"{key}: {value}" for key, value in self.lia_settings.items()])
         laser_lines = self._format_laser_snapshots()
+        rotation_line = (
+            f"\n- Rotation Direction: {self.rotation_direction}"
+            if self.rotation_direction is not None else ""
+        )
         readMe = f"""
 ############################################################
 #                    MEASUREMENT README                    #
@@ -765,7 +781,7 @@ class READMEGenerator:
 ## Laser Information
 
 - Beam Offset: {self.beam_offset} um
-- Beam Angle: {self.beam_angle} deg
+- Beam Angle: {self.beam_angle} deg{rotation_line}
 - Computer Vision Status: {self.computer_vision_status}
 - Detected Beam Distance: {self.beam_distance}
 - Green Center: {self.green_center}

@@ -133,6 +133,33 @@ class MeasurementReadmeComputerVisionTests(unittest.TestCase):
         self.assertIn("no camera frame", generator.computer_vision_status)
         self.assertEqual("NA", generator.beam_distance)
 
+    def test_rotation_direction_is_included_for_rotation_measurements(self):
+        for angle, direction in (
+            (90, "Counterclockwise (positive Rz; viewed from +Z toward the origin)"),
+            (-90, "Clockwise (negative Rz; viewed from +Z toward the origin)"),
+            (0, "No rotation (zero-degree sweep)"),
+        ):
+            with self.subTest(angle=angle), tempfile.TemporaryDirectory() as output_path:
+                laser_tab = self.build_laser_tab(output_path)
+                laser_tab.main_gui.automationTabObject = type(
+                    "AutomationTab", (), {"manager": type("Manager", (), {"running": True})()}
+                )()
+                laser_tab.main_gui.hexapodTabObject = type(
+                    "HexapodTab", (), {"degreesSweepInput": FakeVariable(str(angle))}
+                )()
+                generator = READMEGenerator()
+                generator.update_info(laser_tab)
+                generator.generate_readme(output_path)
+
+                with open(os.path.join(output_path, "README.md")) as readme_file:
+                    self.assertIn(f"- Rotation Direction: {direction}", readme_file.read())
+
+                laser_tab.main_gui.automationTabObject.manager.running = False
+                generator.update_info(laser_tab)
+                generator.generate_readme(output_path)
+                with open(os.path.join(output_path, "README.md")) as readme_file:
+                    self.assertNotIn("Rotation Direction:", readme_file.read())
+
     def test_failed_collection_clears_previous_camera_measurements(self):
         scenarios = (
             ("camera unavailable", None, "camera tab is not initialized"),
