@@ -1,4 +1,5 @@
 import unittest
+import threading
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -111,25 +112,39 @@ class CovarianceSessionGuardTests(unittest.TestCase):
                 manager = AutomationManager.__new__(AutomationManager)
                 manager.hexapod = Mock()
                 manager.runAutomationCycle = Mock()
+                manager.instruments = SimpleNamespace(workflow_lock=threading.Lock())
+                manager.running = False
+                manager.cancel_rotation = threading.Event()
                 completed = Mock()
                 completed.is_alive.return_value = False
                 manager.automationThread = completed
                 manager.AutomationThread = None
-                with patch('src.automationManager.threading.Thread') as thread:
+                with patch('src.workflowControl.threading.Thread') as thread:
                     getattr(manager, name)()
-                self.assertIs(thread.return_value, manager.automationThread)
+                attribute = 'AutomationThread' if name == 'beginAutomation' else 'automationThread'
+                self.assertIs(thread.return_value, getattr(manager, attribute))
                 thread.return_value.start.assert_called_once_with()
-                expected_args = (False,) if name == 'beginAutomation' else (12,)
-                self.assertEqual(expected_args, thread.call_args.kwargs['args'])
+                self.assertTrue(manager.instruments.workflow_lock.locked())
                 manager.runAutomationCycle.assert_not_called()
                 self.assertEqual([], manager.hexapod.mock_calls)
+                # Run the dispatched wrapper and verify the shared reservation is
+                # released even when a workflow fails after dispatch.
+                if name == 'beginAutomation':
+                    thread.call_args.kwargs['target']()
+                    manager.runAutomationCycle.assert_called_once_with(False, save_image=None)
+                else:
+                    with patch('src.automationManager.np.array', side_effect=RuntimeError('worker failed')):
+                        with self.assertRaisesRegex(RuntimeError, 'worker failed'):
+                            thread.call_args.kwargs['target']()
+                self.assertFalse(manager.instruments.workflow_lock.locked())
 
     def test_return_to_origin_retains_started_thread_without_main_gui(self):
         tab = RasteringTab.__new__(RasteringTab)
+        tab.instruments = SimpleNamespace(workflow_lock=threading.Lock())
         hexapod = Mock(ready_for_commands=True)
         tab.get_hexapod = Mock(return_value=hexapod)
         tab.progressText = Mock()
-        with patch('src.gui_tabs.rasteringTab.threading.Thread') as thread:
+        with patch('src.workflowControl.threading.Thread') as thread:
             tab.return_to_origin()
         self.assertIs(thread.return_value, tab.return_thread)
         thread.return_value.start.assert_called_once_with()
@@ -137,6 +152,7 @@ class CovarianceSessionGuardTests(unittest.TestCase):
 
     def test_missing_main_gui_preserves_camera_and_management_behavior(self):
         camera = CameraControlTab.__new__(CameraControlTab)
+        camera.instruments = SimpleNamespace(workflow_lock=threading.Lock())
         camera.camera_manager = Mock()
         camera.camera_manager.capture_frame.return_value = None
         camera.update_status = Mock()
@@ -148,9 +164,11 @@ class CovarianceSessionGuardTests(unittest.TestCase):
 
         management = AutomationManagerTab.__new__(AutomationManagerTab)
         management.manager = Mock()
+        management.rotation_screenshots = Mock(get=lambda: False)
+        management.main_gui = SimpleNamespace(cameraControlTabObject=Mock())
         management.start_automation()
         management.runFocussingCycle()
-        management.manager.beginAutomation.assert_called_once_with()
+        management.manager.beginAutomation.assert_called_once_with(save_image=None)
         management.manager.runFocussingCycle.assert_called_once_with()
 
 

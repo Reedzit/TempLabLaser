@@ -27,7 +27,7 @@ class CovarianceLauncherTests(unittest.TestCase):
             rasteringTabObject=SimpleNamespace(scan_running=False),
             automationTabObject=SimpleNamespace(manager=SimpleNamespace()),
         )
-        self.tab.instruments = SimpleNamespace(automation_running=False)
+        self.tab.instruments = SimpleNamespace(automation_running=False, workflow_lock=threading.Lock())
         self.tab._mapping_lock = threading.Lock()
         self.tab._covariance_popup = None
         self.tab._center_finder_popup = None
@@ -46,6 +46,7 @@ class CovarianceLauncherTests(unittest.TestCase):
         self.camera_tab.stop_stream.assert_called_once()
         self.popup.grab_set.assert_called_once()
         self.assertTrue(self.tab.main_gui.covariance_mapping_active)
+        self.assertTrue(self.tab.instruments.workflow_lock.locked())
         self.errors.assert_not_called()
 
     def test_launch_reuses_existing_window(self):
@@ -106,9 +107,11 @@ class CovarianceLauncherTests(unittest.TestCase):
         released = self.popup.bind.call_args.args[1]
         released(SimpleNamespace(widget=object()))
         self.assertTrue(self.tab.main_gui.covariance_mapping_active)
+        self.assertTrue(self.tab.instruments.workflow_lock.locked())
         released(SimpleNamespace(widget=self.popup))
         self.assertFalse(self.tab.main_gui.covariance_mapping_active)
         self.assertIsNone(self.tab._covariance_popup)
+        self.assertFalse(self.tab.instruments.workflow_lock.locked())
 
     def test_launch_failure_releases_session(self):
         self.launch.side_effect = RuntimeError("window failed")
@@ -116,6 +119,15 @@ class CovarianceLauncherTests(unittest.TestCase):
         self.assertFalse(self.tab.main_gui.covariance_mapping_active)
         self.assertIsNone(self.tab._covariance_popup)
         self.errors.assert_called_once()
+        self.assertFalse(self.tab.instruments.workflow_lock.locked())
+
+    def test_instrument_reservation_blocks_mapping_launch(self):
+        self.tab.instruments.workflow_lock.acquire()
+        self.tab.open_covariance_mapping()
+        self.launch.assert_not_called()
+        self.errors.assert_called_once()
+        self.assertTrue(self.tab.instruments.workflow_lock.locked())
+        self.assertFalse(self.tab.main_gui.covariance_mapping_active)
 
     def test_main_commands_blocked_for_entire_mapping_session(self):
         self.tab.main_gui.covariance_mapping_active = True
@@ -158,7 +170,7 @@ class CovarianceLauncherTkTests(unittest.TestCase):
         camera_tab = SimpleNamespace(camera_manager=camera, stop_stream=Mock(),
                                      update_hexapod_command_controls=Mock())
         main_gui = SimpleNamespace(cameraControlTabObject=camera_tab, covariance_mapping_active=False)
-        instruments = SimpleNamespace(automation_running=False)
+        instruments = SimpleNamespace(automation_running=False, workflow_lock=threading.Lock())
         # Drive readiness explicitly instead of leaving the tab's recurring
         # status timer attached to a root destroyed by this test.
         with patch.object(tk.Label, "after"):
@@ -188,6 +200,7 @@ class CovarianceLauncherTkTests(unittest.TestCase):
             time.sleep(.01)
         self.assertFalse(main_gui.covariance_mapping_active)
         self.assertIsNone(tab._covariance_popup)
+        self.assertFalse(instruments.workflow_lock.locked())
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-import threading
+from src.workflowControl import manual_command, start_reserved_worker
 import time
 import tkinter as tk
 import tkinter.filedialog
@@ -213,6 +213,7 @@ class CameraControlTab:
 
         canvas.bind_all("<MouseWheel>", _on_mousewheel)
 
+    @manual_command
     def connect_camera(self):
         if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
             return
@@ -221,6 +222,7 @@ class CameraControlTab:
         if connected:
             self.capture_frame()
 
+    @manual_command
     def disconnect_camera(self):
         if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
             return
@@ -228,6 +230,7 @@ class CameraControlTab:
         self.camera_manager.disconnect()
         self.update_status()
 
+    @manual_command
     def load_test_image(self):
         if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
             return
@@ -405,12 +408,14 @@ class CameraControlTab:
         self.autofocus_running = True
         self.set_focus_buttons_enabled(False)
         self.update_autofocus_status("Autofocus running...")
-        self.autofocus_thread = threading.Thread(
-            target=self.run_autofocus,
-            args=(hexapod, scan_range, step_size, settle_time),
-            daemon=True,
+        self.autofocus_thread = start_reserved_worker(
+            self.instruments.workflow_lock, self.run_autofocus,
+            (hexapod, scan_range, step_size, settle_time), daemon=True,
         )
-        self.autofocus_thread.start()
+        if self.autofocus_thread is None:
+            self.finish_autofocus()
+            self.update_autofocus_status("Instruments are in use by another workflow")
+
 
     def run_autofocus(self, hexapod, scan_range, step_size, settle_time):
         positions = self.build_autofocus_positions(scan_range, step_size)
@@ -489,12 +494,14 @@ class CameraControlTab:
         self.focus_laser_running = True
         self.set_focus_buttons_enabled(False)
         self.update_autofocus_status("Focus laser scan running...")
-        self.focus_laser_thread = threading.Thread(
-            target=self.run_focus_laser,
-            args=(hexapod, scan_range, step_size, settle_time),
-            daemon=True,
+        self.focus_laser_thread = start_reserved_worker(
+            self.instruments.workflow_lock, self.run_focus_laser,
+            (hexapod, scan_range, step_size, settle_time), daemon=True,
         )
-        self.focus_laser_thread.start()
+        if self.focus_laser_thread is None:
+            self.finish_focus_laser()
+            self.update_autofocus_status("Instruments are in use by another workflow")
+
 
     def run_focus_laser(self, hexapod, scan_range, step_size, settle_time):
         positions = self.build_autofocus_positions(scan_range, step_size)
@@ -668,8 +675,15 @@ class CameraControlTab:
         return hexapod
 
     def update_hexapod_command_controls(self, ready):
-        enabled = (ready and not self.autofocus_running and not self.focus_laser_running
-                   and not getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False))
+        raster_tab = getattr(getattr(self, "main_gui", None), "rasteringTabObject", None)
+        raster_running = bool(raster_tab and getattr(raster_tab, "scan_running", False))
+        enabled = (
+            ready
+            and not raster_running
+            and not self.autofocus_running
+            and not self.focus_laser_running
+            and not getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False)
+        )
         self.set_focus_buttons_enabled(enabled)
 
     def move_hexapod_z(self, hexapod, z_distance):
@@ -731,6 +745,7 @@ class CameraControlTab:
             return
         self.apply_camera_setting(self.camera_manager.set_gamma, value)
 
+    @manual_command
     def apply_target_capture_fps(self):
         if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
             return
@@ -742,6 +757,7 @@ class CameraControlTab:
         if not success:
             self.write_results(f"Camera setting error: {message}\n")
 
+    @manual_command
     def apply_camera_setting(self, setter, value):
         if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
             return
@@ -940,12 +956,7 @@ class CameraControlTab:
         if label is None:
             label = self.image_label
 
-        if self.aruco_enabled.get():
-            frame = self.annotate_aruco_markers(frame)
-        preview_frame = self.resize_for_display(frame, max_size)
-        if preview_frame.ndim == 2:
-            preview_frame = cv2.cvtColor(preview_frame, cv2.COLOR_GRAY2BGR)
-        preview_frame = self.annotate_scale_bar(preview_frame, frame.shape[1])
+        preview_frame = self.render_viewport(frame, max_size, self.aruco_enabled.get())
         rgb_frame = cv2.cvtColor(preview_frame, cv2.COLOR_BGR2RGB)
         image = Image.fromarray(rgb_frame)
         photo = ImageTk.PhotoImage(image)
@@ -953,6 +964,25 @@ class CameraControlTab:
         label.image = photo
         label.source_frame_size = (frame.shape[1], frame.shape[0])
         label.display_frame_size = (preview_frame.shape[1], preview_frame.shape[0])
+
+    def viewport_image_writer(self):
+        size = self.detached_view_size() if self.detached_window is not None else (960, 700)
+        aruco = self.aruco_enabled.get()
+
+        def save_image(path):
+            frame = self.camera_manager.capture_rotation_frame()
+            if not cv2.imwrite(path, self.render_viewport(frame, size, aruco)):
+                raise OSError(f"Could not save rotation screenshot to {path}")
+
+        return save_image
+
+    def render_viewport(self, frame, max_size, aruco):
+        if aruco:
+            frame = self.annotate_aruco_markers(frame)
+        preview_frame = self.resize_for_display(frame, max_size)
+        if preview_frame.ndim == 2:
+            preview_frame = cv2.cvtColor(preview_frame, cv2.COLOR_GRAY2BGR)
+        return self.annotate_scale_bar(preview_frame, frame.shape[1])
 
     def annotate_scale_bar(self, frame, source_width):
         annotated = frame.copy()

@@ -8,8 +8,10 @@ import sys
 import threading
 import queue
 from src.gui_tabs.graph_box import GraphBox
+from src.gui_tabs.laserControlPanel import LaserControlPanel
 import time
 from tkinter import ttk
+from src.measurementTiming import format_duration, frequency_sweep_seconds
 
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -22,6 +24,7 @@ class AutomationTab:
         self.parent = parent
         self.instruments = instruments
         self.main_gui = main_gui
+        self.measurement_thread = None
         self.setup_ui()
 
     def setup_ui(self):
@@ -50,11 +53,18 @@ class AutomationTab:
         input_frame = ttk.LabelFrame(inner_frame, text="Measurement Parameters")
         input_frame.grid(row=0, column=0, columnspan=4, padx=10, pady=5, sticky='nsew')
 
+        laser_frame = ttk.LabelFrame(inner_frame, text="Coherent Lasers")
+        laser_frame.grid(row=1, column=0, columnspan=4, padx=10, pady=5, sticky='nsew')
+        self.laser_controls = LaserControlPanel(
+            laser_frame,
+            self.main_gui.laser_manager,
+        )
+
         control_frame = ttk.LabelFrame(inner_frame, text="Measurement Control")
-        control_frame.grid(row=1, column=0, columnspan=4, padx=10, pady=5, sticky='nsew')
+        control_frame.grid(row=2, column=0, columnspan=4, padx=10, pady=5, sticky='nsew')
 
         output_frame = ttk.LabelFrame(inner_frame, text="Output and Status")
-        output_frame.grid(row=2, column=0, columnspan=4, padx=10, pady=5, sticky='nsew')
+        output_frame.grid(row=3, column=0, columnspan=4, padx=10, pady=5, sticky='nsew')
 
         # Parameter inputs (in input_frame)
         self.start_label = tk.Label(input_frame, text="INITIAL VALUE")
@@ -117,13 +127,19 @@ class AutomationTab:
         self.wait_for_convergence = tk.BooleanVar(control_frame, False)
         self.wait_for_convergence_check = tk.Checkbutton(control_frame, text="Wait for Convergence?",
                                                          variable=self.wait_for_convergence, onvalue=True, offvalue=False)
-        self.wait_for_convergence_check.grid(row=1, column=1, padx=10, pady=10)
 
         self.timePerStep = tk.IntVar(control_frame, 1)
         self.timePerStepLabel = tk.Label(control_frame, text="Time Per Step (s):")
         self.timePerStepInput = tk.Entry(control_frame, textvariable=self.timePerStep, state='normal')
-        self.timePerStepInput.grid(row=1, column=0, padx=10, pady=10)
-        self.timePerStepLabel.grid(row=0, column=2, padx=10, pady=10)
+        self.timePerStepLabel.grid(row=0, column=2, padx=(20, 5), pady=10, sticky=tk.E)
+        self.timePerStepInput.grid(row=0, column=3, padx=(0, 10), pady=10, sticky=tk.W)
+
+        self.measurementEstimate = tk.Label(control_frame, text="Estimated time: calculating...")
+        self.measurementEstimate.grid(
+            row=1, column=0, columnspan=2, padx=10, pady=(0, 8), sticky=tk.W
+        )
+        self.wait_for_convergence_check.grid(row=1, column=2, columnspan=2,
+                                             padx=10, pady=(0, 8), sticky=tk.W)
 
         # Output section (in output_frame)
         self.OutputLabel = tk.Label(output_frame, text="Status:")
@@ -136,6 +152,14 @@ class AutomationTab:
         self.stepCountInput = tk.Entry(output_frame, textvariable=self.stepCount, state='normal')
         self.stepCountInput.grid(row=2, column=1, padx=10, pady=10)
         self.stepCountLabel.grid(row=2, column=0, padx=10, pady=10)
+
+        for entry in (
+            self.freqInitialInput, self.freqFinalInput, self.ampInitialInput,
+            self.ampFinalInput, self.offsetInitialInput, self.offsetFinalInput,
+            self.timePerStepInput, self.stepCountInput,
+        ):
+            entry.bind("<KeyRelease>", lambda _event: self.update_measurement_estimate())
+        self.update_measurement_estimate()
 
         graph_selector_options = ["TrendLive", "Legacy", "Candlestick", "TrajectoryLive", "DualPanelLive"]
         self.graph_selector_var = tk.StringVar(output_frame, "TrendLive")
@@ -189,8 +213,71 @@ class AutomationTab:
         readme_generator.update_info(self, operator=os.environ.get("USERNAME", "Automated Operator"), photodiode_gain="10")
         readme_generator.generate_readme(file_location)
 
+    def collect_measurement_settings(self):
+        """Snapshot and validate the frequency-sweep settings from the GUI."""
+        initial_freq = float(self.freqInitialInput.get())
+        final_freq = float(self.freqFinalInput.get())
+        initial_amp = float(self.ampInitialInput.get())
+        final_amp = float(self.ampFinalInput.get())
+        initial_offset = float(self.offsetInitialInput.get())
+        final_offset = float(self.offsetFinalInput.get())
+        time_step = int(self.timePerStep.get())
+        step_count = int(self.stepCount.get())
+        spot_distance = float(self.distanceInput.get())
+        spacing = self.spacing_selector_var.get()
+
+        numeric_values = (
+            initial_freq, final_freq, initial_amp, final_amp,
+            initial_offset, final_offset, time_step, step_count, spot_distance,
+        )
+        if not all(pd.notna(value) and abs(value) != float("inf") for value in numeric_values):
+            raise ValueError("Measurement settings must be finite numbers")
+        if initial_freq <= 0 or final_freq <= 0:
+            raise ValueError("Frequency values must be positive")
+        if time_step < 0:
+            raise ValueError("Time per step must not be negative")
+        if step_count < 1:
+            raise ValueError("Frequency step count must be at least 1")
+        if spacing not in ("linspace", "logspace"):
+            raise ValueError("Frequency spacing must be linspace or logspace")
+
+        self.laser_settings = (
+            (initial_freq, final_freq),
+            (initial_amp, final_amp),
+            (initial_offset, final_offset),
+            time_step,
+            step_count,
+            spot_distance,
+            spacing,
+        )
+        return self.laser_settings
+
+    def estimate_frequency_sweep_seconds(self):
+        return frequency_sweep_seconds(self.stepCount.get(), self.timePerStep.get())
+
+    def update_measurement_estimate(self):
+        try:
+            estimate = self.estimate_frequency_sweep_seconds()
+            self.measurementEstimate.configure(
+                text=f"Estimated sweep time: {format_duration(estimate)}"
+            )
+            for tab_name in ("automationTabObject", "rasteringTabObject"):
+                tab = getattr(self.main_gui, tab_name, None)
+                if tab is not None and hasattr(tab, "update_measurement_estimate"):
+                    tab.update_measurement_estimate()
+        except (TypeError, ValueError, tk.TclError):
+            self.measurementEstimate.configure(text="Estimated sweep time: enter valid settings")
+
     def begin_automation(self, begin = False):
         if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
+        automation_tab = getattr(self.main_gui, "automationTabObject", None)
+        automation_manager = getattr(automation_tab, "manager", None)
+        rotation_running = bool(automation_manager and getattr(automation_manager, "running", False))
+        if begin and (self.instruments.workflow_lock.locked() or rotation_running):
+            self.automationTxtBx.insert(
+                '1.0', "Cannot start: instruments are in use by another workflow.\n"
+            )
             return
         print("Producing Correct File Organization...")
         def create_directory_structure(base_path, sample_name):
@@ -223,26 +310,9 @@ class AutomationTab:
         self.graph.frequency_data = []
         self.graph.diffusivity_estimates = []
 
-        initial_freq = float(self.freqInitialInput.get())
-        final_freq = float(self.freqFinalInput.get())
-        initial_amp = float(self.ampInitialInput.get())
-        final_amp = float(self.ampFinalInput.get())
-        initial_offset = float(self.offsetInitialInput.get())
-        final_offset = float(self.offsetFinalInput.get())
-
-        # These one are single values
-        timeStep = int(self.timePerStep.get())
-        stepCount = int(self.stepCount.get())
+        self.collect_measurement_settings()
+        _freq, _amp, _offset, timeStep, stepCount, _spot_distance, _spacing = self.laser_settings
         filepath = self.fileStorageLocation.get()
-        spacing = self.spacing_selector_var.get()
-        spot_distance = float(self.distanceInput.get())
-
-        # Construct tuples out of the inputs
-        freq = (initial_freq, final_freq)
-        amp = (initial_amp, final_amp)
-        offset = (initial_offset, final_offset)
-        # Construct a single tuple that is going to be unpacked
-        self.laser_settings = (freq, amp, offset, timeStep, stepCount, spot_distance, spacing)
 
 
         self._set_measurement_controls(running=True)
@@ -255,8 +325,20 @@ class AutomationTab:
         self.generate_readme_automated(filepath)
         
         if begin == True:
-            threading.Thread(target=self.instruments.automatic_measuring, 
-                             args=(self.laser_settings, filepath, False)).start()
+            self.measurement_thread = threading.Thread(
+                target=self.instruments.automatic_measuring,
+                args=(self.laser_settings, filepath, self.wait_for_convergence.get()),
+                daemon=True,
+            )
+            self.measurement_thread.start()
+
+    def stop_and_wait(self, timeout=2.0):
+        self.main_gui.automationTabObject.manager.cancel_rotation.set()
+        self.instruments.automation_running = False
+        self.instruments.q.put("stop")
+        thread = self.measurement_thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=timeout)
 
     def _set_measurement_controls(self, running):
         if running:
@@ -272,6 +354,13 @@ class AutomationTab:
 
 
     def end_automation(self):
+        manager = self.main_gui.automationTabObject.manager
+        if manager.running:
+            manager.cancel_rotation.set()
+            if self.instruments.automation_running:
+                self.instruments.automation_running = False
+            self.automationTxtBx.insert("1.0", "Stopping rotation automation...\n")
+            return
         print("Ending Automation...")
         # Put stop signal in queue in case automation is still going
         self.instruments.q.put("stop")
@@ -383,9 +472,17 @@ class AutomationTab:
 """)
 
     def schedule_automation_update(self):
-        if self.instruments.automation_status == "completed" and self.startMeasurements["state"] == "disabled":
+        automation_status = self.instruments.automation_status
+        if (
+            automation_status
+            and not self.main_gui.automationTabObject.manager.running
+            and automation_status != "running"
+            and self.startMeasurements["state"] == "disabled"
+        ):
             self._set_measurement_controls(running=False)
-            self.automationTxtBx.insert('1.0', "Automation completed. Ready for new measurement.\n")
+            self.automationTxtBx.insert(
+                '1.0', f"Automation {automation_status}. Ready for new measurement.\n"
+            )
 
         if not self.instruments.automationQueue.empty():
             print("Automation queue not empty")
@@ -433,7 +530,7 @@ class READMEGenerator:
         self.red_characterization = "NA"
         self.beam_distance = "NA"
         self.computer_vision_status = "Not collected"
-        self.green_power = "NA"
+        self.laser_snapshots = {}
         self.lowest_freq = "NA"
         self.highest_freq = "NA"
         self.freq_mode = "NA"
@@ -556,7 +653,8 @@ class READMEGenerator:
         self.beam_offset = laser_gui.distanceInput.get()
         self.beam_angle = laser_gui.angleInput.get()
         self._collect_computer_vision(laser_gui)
-        self.green_power = "coherent connection not yet connected to GUI"
+        laser_manager = getattr(laser_gui.main_gui, "laser_manager", None)
+        self.laser_snapshots = laser_manager.snapshots() if laser_manager is not None else {}
         self.lowest_freq = laser_gui.freqInitialInput.get()
         self.highest_freq = laser_gui.freqFinalInput.get()
         self.freq_mode = laser_gui.spacing_selector_var.get()
@@ -648,6 +746,7 @@ class READMEGenerator:
         print("Collecting information for README...")
         print("Generating README...")
         lia_lines = "\n".join([f"{key}: {value}" for key, value in self.lia_settings.items()])
+        laser_lines = self._format_laser_snapshots()
         readMe = f"""
 ############################################################
 #                    MEASUREMENT README                    #
@@ -675,7 +774,10 @@ class READMEGenerator:
 - Green Beam Characterization: {self.green_characterization}
 - Red Center: {self.red_center}
 - Red Beam Characterization: {self.red_characterization}
-- Green Power: {self.green_power}
+
+### Coherent Controller Snapshot
+
+{laser_lines}
 
 ## Equipment Settings
 
@@ -698,3 +800,35 @@ class READMEGenerator:
         with open(readme_path, 'w') as f:
             f.write(readMe)
         print(f"README generated at {readme_path}")
+
+    def _format_laser_snapshots(self):
+        if not self.laser_snapshots:
+            return "- Laser controller: Unavailable"
+        lines = []
+        fields = (
+            ("expected_model", "Expected Model"),
+            ("detected_model", "Detected Model"),
+            ("port", "Port"),
+            ("connected", "Connected"),
+            ("identity", "Identity"),
+            ("serial_number", "Serial Number"),
+            ("wavelength_nm", "Wavelength (nm)"),
+            ("setpoint_mw", "Power Setpoint (mW)"),
+            ("measured_power_mw", "Measured Power (mW)"),
+            ("emission", "Emission"),
+            ("modulation_source", "Modulation Source"),
+            ("interlock", "Interlock"),
+            ("fault", "Fault"),
+            ("controller_fault", "Controller Fault"),
+            ("status", "Status"),
+            ("controller_status", "Controller Status"),
+            ("baseplate_temperature", "Baseplate Temperature"),
+            ("error", "Last Error"),
+        )
+        for name in ("red", "green"):
+            snapshot = self.laser_snapshots.get(name, {})
+            lines.append(f"#### {name.title()} Laser")
+            for key, label in fields:
+                value = snapshot.get(key)
+                lines.append(f"- {label}: {'Unavailable' if value is None else value}")
+        return "\n".join(lines)
