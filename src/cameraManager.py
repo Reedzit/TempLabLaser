@@ -11,7 +11,7 @@ except Exception:
 
 
 class CameraManager:
-    """Small wrapper for camera capture with a test-image fallback."""
+    """Capture camera and fallback images reflected across the horizontal axis."""
 
     def __init__(self):
         self.device_manager = None
@@ -86,6 +86,7 @@ class CameraManager:
             self.error = f"Could not read image: {image_path}"
             return False
 
+        image = cv2.flip(image, 0)
         with self._lock:
             self.test_image_path = image_path
             self.test_image = image
@@ -99,6 +100,9 @@ class CameraManager:
     def start_capture(self):
         if self.capture_running:
             return True
+        if self.capture_thread is not None and self.capture_thread.is_alive():
+            self.error = "Previous camera capture is still stopping"
+            return False
         if self.camera is None and self.test_image is None:
             self.status = "No camera or test image"
             self.error = "Connect a camera or load a test image before streaming"
@@ -114,7 +118,9 @@ class CameraManager:
         thread = self.capture_thread
         if thread is not None and thread.is_alive() and threading.current_thread() is not thread:
             thread.join(timeout=1.0)
-        self.capture_thread = None
+        # Keep a timed-out acquisition visible to borrowers of the camera.
+        if thread is None or not thread.is_alive():
+            self.capture_thread = None
 
     def capture_frame(self):
         if self.camera is not None:
@@ -259,6 +265,8 @@ class CameraManager:
                 return None
 
             color_start = time.perf_counter()
+            # Orient the acquired image before color conversion or downstream use.
+            frame = cv2.flip(frame, 0)
             if frame.ndim == 3 and frame.shape[2] == 3:
                 frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
             color_end = time.perf_counter()
