@@ -1,7 +1,7 @@
 from src.workflowControl import manual_command, start_reserved_worker
 import tkinter as tk
 import tkinter.filedialog
-from tkinter import ttk
+from tkinter import messagebox, ttk
 import ttkbootstrap as ttk
 import numpy as np
 import threading
@@ -69,6 +69,9 @@ class HexapodAutomationTab:
         self.instruments = instruments
         self.main_gui = main_gui
         self.hexapod = None
+        self._covariance_popup = None
+        self._center_finder_popup = None
+        self._mapping_lock = threading.Lock()
         self.degrees_of_sweep = tk.StringVar()
         self.stepCount = tk.IntVar(value=20)  # Default step count
         self.hexapodCenter = tk.StringVar(value="0")  # Default center position
@@ -146,6 +149,11 @@ class HexapodAutomationTab:
             status_frame, text="Find Laser Center", command=self.open_center_finder, state=tk.DISABLED
         )
         self.centerFinderButton.grid(row=1, column=4, padx=10, pady=5)
+        self.covarianceMappingButton = tk.Button(
+            status_frame, text="Covariance Mapping...", command=self.open_covariance_mapping,
+            state=tk.DISABLED,
+        )
+        self.covarianceMappingButton.grid(row=2, column=0, columnspan=2, padx=10, pady=5, sticky=tk.W)
 
         # Movement Parameters Section
         self.degreesSweepLabel = tk.Label(movement_frame, text="Degrees of Sweep")
@@ -331,6 +339,8 @@ class HexapodAutomationTab:
 
     @manual_command
     def connect_hexapod(self):
+        if getattr(self.main_gui, "covariance_mapping_active", False):
+            return
         self.connectHexapodButton.configure(state=tk.DISABLED)
         self.hexapodStatusLabel.configure(text="Connecting to Hexapod...", fg="black")
         self.parent.update_idletasks()
@@ -344,6 +354,8 @@ class HexapodAutomationTab:
             self.connectHexapodButton.configure(state=tk.NORMAL)
 
     def run_hexapod_command(self, command, report_move=False):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         # Motion completion is asynchronous even though the controller accepts the command here.
         lock = self.instruments.workflow_lock
         if not lock.acquire(blocking=False):
@@ -394,6 +406,8 @@ class HexapodAutomationTab:
 
     @manual_command
     def save_rotation_pivot_bias(self):
+        if getattr(getattr(self, "main_gui", None), "covariance_mapping_active", False):
+            return
         try:
             bias = self.hexapod.set_rotation_pivot_bias((
                 float(self.rotation_pivot_bias_x.get()),
@@ -409,7 +423,106 @@ class HexapodAutomationTab:
         return bias
 
     def open_center_finder(self):
-        launch_center_finder_popup(self.parent.winfo_toplevel(), self.hexapod, self.instruments.workflow_lock)
+        if getattr(self.main_gui, "covariance_mapping_active", False):
+            return
+        popup = getattr(self, "_center_finder_popup", None)
+        if popup is not None and popup.winfo_exists():
+            popup.lift()
+            return popup
+        self._center_finder_popup = launch_center_finder_popup(
+            self.parent.winfo_toplevel(), self.hexapod, self.instruments.workflow_lock
+        )
+
+    def open_covariance_mapping(self):
+        popup = getattr(self, "_covariance_popup", None)
+        if popup is not None and popup.winfo_exists():
+            popup.lift()
+            popup.focus_set()
+            return popup
+
+        from src.utilities.covarianceMappingGUI import CovarianceMappingGUI, launch_covariance_mapping_popup
+
+        camera_tab = getattr(self.main_gui, "cameraControlTabObject", None)
+        camera = getattr(camera_tab, "camera_manager", None)
+        root = self.parent.winfo_toplevel()
+        reserved = False
+        try:
+            if not CovarianceMappingGUI._stage_connected(self.hexapod):
+                raise RuntimeError("Connect the hexapod in Hexapod Automation first.")
+            if not CovarianceMappingGUI._camera_connected(camera):
+                raise RuntimeError("Connect the camera in Camera Control first.")
+            raster = getattr(self.main_gui, "rasteringTabObject", None)
+            automation = getattr(self.main_gui, "automationTabObject", None)
+            manager = getattr(automation, "manager", None)
+            center = getattr(self, "_center_finder_popup", None)
+            threads = (
+                getattr(raster, "scan_thread", None), getattr(raster, "return_thread", None),
+                getattr(camera_tab, "autofocus_thread", None), getattr(camera_tab, "focus_laser_thread", None),
+                getattr(manager, "automationThread", None), getattr(manager, "AutomationThread", None),
+                getattr(self.hexapod, "commandResolutionThread", None),
+            )
+            if (getattr(raster, "scan_running", False)
+                    or getattr(camera_tab, "autofocus_running", False)
+                    or getattr(camera_tab, "focus_laser_running", False)
+                    or getattr(self.instruments, "automation_running", False)
+                    or any(thread is not None and thread.is_alive() for thread in threads)
+                    or (center is not None and center.winfo_exists())
+                    or root.grab_current() is not None
+                    or not self.hexapod.ready_for_commands):
+                raise RuntimeError("Finish other automation, focusing, motion and center-finder workflows before mapping.")
+            camera_tab.stop_stream()
+            capture = getattr(camera, "capture_thread", None)
+            if getattr(camera, "capture_running", False) or (capture is not None and capture.is_alive()):
+                raise RuntimeError("Camera preview is still stopping. Wait and try again.")
+            if not self.instruments.workflow_lock.acquire(blocking=False):
+                raise RuntimeError("Instruments are in use by another workflow.")
+            reserved = True
+            # Reserve both devices for the popup's entire lifetime, including idle
+            # gaps between moves. The grab also prevents edits in the main GUI.
+            self.main_gui.covariance_mapping_active = True
+            popup = launch_covariance_mapping_popup(
+                parent=root, hexapod=self.hexapod, camera_manager=camera,
+                workflow_lock=self._mapping_lock,
+            )
+            self._covariance_popup = popup
+
+            def released(event):
+                nonlocal reserved
+                if event.widget is popup:
+                    self.main_gui.covariance_mapping_active = False
+                    self._covariance_popup = None
+                    if reserved:
+                        self.instruments.workflow_lock.release()
+                        reserved = False
+
+            popup.bind("<Destroy>", released, add="+")
+            popup.transient(root)
+            popup.grab_set()
+            popup.focus_set()
+            self.update_command_controls(True, self.hexapod.ready_for_commands)
+            return popup
+        except Exception as exc:
+            if self._covariance_popup is None:
+                self.main_gui.covariance_mapping_active = False
+                if reserved:
+                    self.instruments.workflow_lock.release()
+                    reserved = False
+            messagebox.showerror("Cannot Open Covariance Mapping", str(exc), parent=root)
+
+    def close_covariance_mapping(self, on_closed):
+        popup = getattr(self, "_covariance_popup", None)
+        if popup is None or not popup.winfo_exists():
+            on_closed()
+            return
+        popup._on_close()
+
+        def wait_for_close():
+            if popup.winfo_exists():
+                self.parent.after(75, wait_for_close)
+            else:
+                on_closed()
+
+        self.parent.after(75, wait_for_close)
 
     def update_hexapod_status(self):
         connected = self.hexapod is not None and getattr(self.hexapod, "ssh_API", None) is not None
@@ -481,6 +594,8 @@ class HexapodAutomationTab:
         )
 
     def update_command_controls(self, connected, ready):
+        mapping_active = getattr(self.main_gui, "covariance_mapping_active", False)
+        ready = ready and not mapping_active
         ready = ready and not self.instruments.workflow_lock.locked()
         raster_tab = getattr(getattr(self, "main_gui", None), "rasteringTabObject", None)
         raster_running = bool(raster_tab and getattr(raster_tab, "scan_running", False))
@@ -498,7 +613,9 @@ class HexapodAutomationTab:
         ):
             button.configure(state=state)
 
-        self.connectHexapodButton.configure(state=tk.DISABLED if connected else tk.NORMAL)
+        self.connectHexapodButton.configure(state=tk.DISABLED if connected or mapping_active else tk.NORMAL)
+        if hasattr(self, "covarianceMappingButton"):
+            self.covarianceMappingButton.configure(state=tk.NORMAL if ready or mapping_active else tk.DISABLED)
 
         for tab_name in ("rasteringTabObject", "cameraControlTabObject", "automationTabObject"):
             tab = getattr(self.main_gui, tab_name, None)

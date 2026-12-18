@@ -269,6 +269,8 @@ class AutomationTab:
             self.measurementEstimate.configure(text="Estimated sweep time: enter valid settings")
 
     def begin_automation(self, begin = False):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         automation_tab = getattr(self.main_gui, "automationTabObject", None)
         automation_manager = getattr(automation_tab, "manager", None)
         rotation_running = bool(automation_manager and getattr(automation_manager, "running", False))

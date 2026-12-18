@@ -215,6 +215,8 @@ class CameraControlTab:
 
     @manual_command
     def connect_camera(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         connected = self.camera_manager.connect_camera()
         self.update_status()
         if connected:
@@ -222,12 +224,16 @@ class CameraControlTab:
 
     @manual_command
     def disconnect_camera(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         self.stop_stream()
         self.camera_manager.disconnect()
         self.update_status()
 
     @manual_command
     def load_test_image(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         image_path = tk.filedialog.askopenfilename(
             title="Select Test Image",
             filetypes=[("Image files", "*.png *.jpg *.jpeg *.bmp *.tif *.tiff"), ("All files", "*.*")]
@@ -237,6 +243,8 @@ class CameraControlTab:
         self.update_status()
 
     def capture_frame(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         frame = self.camera_manager.capture_frame()
         if frame is not None:
             self.display_frame(frame)
@@ -248,6 +256,8 @@ class CameraControlTab:
             self.display_frame(frame)
 
     def start_stream(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         if self.stream_running:
             return
         if self.unattached_feed.get():
@@ -373,6 +383,8 @@ class CameraControlTab:
         return result
 
     def start_autofocus(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         if self.autofocus_running or self.focus_laser_running:
             return
 
@@ -457,6 +469,8 @@ class CameraControlTab:
             self.parent.after(0, self.finish_autofocus)
 
     def start_focus_laser(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         if self.autofocus_running or self.focus_laser_running:
             return
 
@@ -668,6 +682,7 @@ class CameraControlTab:
             and not raster_running
             and not self.autofocus_running
             and not self.focus_laser_running
+            and not getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False)
         )
         self.set_focus_buttons_enabled(enabled)
 
@@ -707,18 +722,24 @@ class CameraControlTab:
         self.focus_laser_button['state'] = state
 
     def apply_exposure_time(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         value = self.get_ranged_setting(self.exposure_time, "Exposure time", 12, 100000)
         if value is None:
             return
         self.apply_camera_setting(self.camera_manager.set_exposure_time, value)
 
     def apply_gain(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         value = self.get_ranged_setting(self.gain, "Gain", 0, 24)
         if value is None:
             return
         self.apply_camera_setting(self.camera_manager.set_gain, value)
 
     def apply_gamma(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         value = self.get_ranged_setting(self.gamma, "Camera gamma", 0, 4)
         if value is None:
             return
@@ -726,6 +747,8 @@ class CameraControlTab:
 
     @manual_command
     def apply_target_capture_fps(self):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         value = self.get_positive_setting(self.target_capture_fps, "Preview FPS")
         if value is None:
             return
@@ -736,6 +759,8 @@ class CameraControlTab:
 
     @manual_command
     def apply_camera_setting(self, setter, value):
+        if getattr(getattr(self, 'main_gui', None), 'covariance_mapping_active', False):
+            return
         try:
             success, message = setter(value)
         except Exception as exc:

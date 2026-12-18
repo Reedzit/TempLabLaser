@@ -300,6 +300,7 @@ class HexapodCommandControlTests(unittest.TestCase):
     def test_infeasible_manual_move_is_shown(self):
         tab = HexapodAutomationTab.__new__(HexapodAutomationTab)
         tab.instruments = SimpleNamespace(workflow_lock=threading.Lock())
+        tab.main_gui = SimpleNamespace(covariance_mapping_active=False)
         tab.hexapod = SimpleNamespace(ready_for_commands=True)
         tab.parent = SimpleNamespace(update_idletasks=lambda: None)
         tab.update_command_controls = lambda **options: None
