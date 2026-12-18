@@ -6,6 +6,7 @@ import numpy as np
 import threading
 import time
 import os
+import queue
 import pandas as pd
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
@@ -529,6 +530,7 @@ class RasteringTab:
                                 sweep.insert(4, "AngleIndex", angle_index)
                                 cell_frames.append(sweep)
                                 self.raw_measurements.append(sweep)
+                                self._publish_automation_data(sweep)
 
                             completed_sweeps += 1
                             progress = completed_sweeps / total_sweeps * 100
@@ -611,6 +613,7 @@ class RasteringTab:
             if time.monotonic() - started > timeout:
                 raise TimeoutError("Timed out waiting for hexapod readiness")
             time.sleep(0.05)
+
         if allow_cancel and self.cancel_event.is_set():
             raise InterruptedError("Scan cancelled")
         result = command()
@@ -621,6 +624,18 @@ class RasteringTab:
             if time.monotonic() - started > timeout:
                 raise TimeoutError("Timed out waiting for hexapod movement")
             time.sleep(0.05)
+
+    def _publish_automation_data(self, data):
+        """Send the latest raster sweep to the Automation tab's live plot."""
+        automation_queue = getattr(self.instruments, "automationQueue", None)
+        if automation_queue is None:
+            return
+        while not automation_queue.empty():
+            try:
+                automation_queue.get_nowait()
+            except queue.Empty:
+                break
+        automation_queue.put_nowait(data.copy())
 
     def _update_progress(self, progress, text):
         """Update progress bar and text."""

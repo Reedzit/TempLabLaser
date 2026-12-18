@@ -38,6 +38,7 @@ class FakeHexapod:
 class FakeInstruments:
     def __init__(self):
         self.degrees = []
+        self.automationQueue = queue.LifoQueue()
 
     def measure_frequency_sweep(self, _settings, degree=None, **_options):
         self.degrees.append(degree)
@@ -120,6 +121,8 @@ class DiffusivityRasterTests(unittest.TestCase):
         })
 
         self.assertEqual([-10.0, 10.0], raster.instruments.degrees)
+        self.assertFalse(raster.instruments.automationQueue.empty())
+        self.assertIn("FrequencyIn", raster.instruments.automationQueue.get().columns)
         self.assertEqual(
             [(0.0, 0.0, -10.0), (0.0, 0.0, 20.0), (0.0, 0.0, -10.0)],
             hexapod.rotations,
